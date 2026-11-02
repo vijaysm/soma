@@ -24,22 +24,41 @@
 
 namespace soma_test {
 
-template <class... Ts>
-inline constexpr bool all_trivially_copyable = (std::is_trivially_copyable_v<Ts> && ...);
+template <template <class...> class Pred, class... Ts>
+inline constexpr bool all_of = (Pred<Ts>::value && ...);
 
-template <class M>
-inline constexpr bool views_are_trivially_copyable = all_trivially_copyable<
-    soma::DomainBlockView<M>, soma::DomainView<M>, typename soma::DomainView<M>::Location,
+template <class... Ts>
+inline constexpr bool all_trivially_copyable = all_of<std::is_trivially_copyable, Ts...>;
+
+template <class M, template <class...> class Pred>
+inline constexpr bool every_view_struct = all_of<
+    Pred, soma::DomainBlockView<M>, soma::DomainView<M>, typename soma::DomainView<M>::Location,
     soma::SpaceBlockView<M>, soma::SpaceView<M>, typename soma::SpaceView<M>::Location,
     soma::FamilyDimView<M>, soma::FamilyView<M>, soma::NodeTableView<M>,
     typename soma::NodeTables<M>::Permutation, soma::UView1<soma::LO, M>>;
 
-// The legacy View has a non-trivial copy even when unmanaged; Kokkos copies
-// such functors to the device itself.
-#ifndef KOKKOS_ENABLE_IMPL_VIEW_LEGACY
-static_assert(views_are_trivially_copyable<Kokkos::HostSpace>);
-static_assert(views_are_trivially_copyable<Kokkos::DefaultExecutionSpace::memory_space>);
-#endif
+// Kokkos's own unmanaged View is not trivially copyable everywhere: under nvcc
+// (and NVHPC) Kokkos gives View a user-provided copy constructor, a workaround
+// for defaulted constructors with constraints, and the legacy View
+// (Kokkos_ENABLE_IMPL_VIEW_LEGACY) has a non-trivial copy even when unmanaged.
+// Kokkos still copies such functors bytewise into kernels (ViewsSurviveAByteCopy
+// below). The rule: a SOMA view struct is trivially copyable and trivially
+// destructible wherever this Kokkos build's unmanaged View is, so it adds no
+// owning or non-trivial member of its own.
+template <class M>
+using KokkosUnmanaged = Kokkos::View<int*, M, Kokkos::MemoryTraits<Kokkos::Unmanaged>>;
+
+using HostMem = Kokkos::HostSpace;
+using DevMem = Kokkos::DefaultExecutionSpace::memory_space;
+
+static_assert(!std::is_trivially_destructible_v<KokkosUnmanaged<HostMem>> ||
+              every_view_struct<HostMem, std::is_trivially_destructible>);
+static_assert(!std::is_trivially_destructible_v<KokkosUnmanaged<DevMem>> ||
+              every_view_struct<DevMem, std::is_trivially_destructible>);
+static_assert(!std::is_trivially_copyable_v<KokkosUnmanaged<HostMem>> ||
+              every_view_struct<HostMem, std::is_trivially_copyable>);
+static_assert(!std::is_trivially_copyable_v<KokkosUnmanaged<DevMem>> ||
+              every_view_struct<DevMem, std::is_trivially_copyable>);
 
 static_assert(all_trivially_copyable<soma::RowRange, soma::FamilyHit, soma::detail::MemberRec,
                                      soma::Fingerprint, soma::Interval, soma::Layout,

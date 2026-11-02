@@ -68,6 +68,8 @@ namespace soma_test {
 using soma::detail::RowWritePath;
 static_assert(soma::detail::write_row_path<Kokkos::HostSpace>() == RowWritePath::direct);
 static_assert(soma::detail::write_row_path<ManagedLikeSpace>() == RowWritePath::fenced_direct);
+// The default memory space is staged exactly when the host cannot reach it
+// (device memory); a host default space is written directly.
 using DefaultMem = Kokkos::DefaultExecutionSpace::memory_space;
 static_assert((soma::detail::write_row_path<DefaultMem>() == RowWritePath::staged) ==
               !Kokkos::SpaceAccessibility<Kokkos::HostSpace, DefaultMem>::accessible);
