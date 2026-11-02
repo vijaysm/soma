@@ -51,7 +51,8 @@ set(expected
   include/soma/config.hpp
   ${libdir}/cmake/soma/somaConfig.cmake
   ${libdir}/cmake/soma/somaConfigVersion.cmake
-  ${libdir}/cmake/soma/somaTargets.cmake)
+  ${libdir}/cmake/soma/somaTargets.cmake
+  ${libdir}/cmake/soma/SomaKokkosLanguage.cmake)
 file(GLOB_RECURSE headers RELATIVE "${SOMA_SOURCE_DIR}/include"
   "${SOMA_SOURCE_DIR}/include/soma/*.hpp")
 foreach(h IN LISTS headers)
