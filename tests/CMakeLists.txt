@@ -388,4 +388,23 @@ if(SOMA_INSTALL)
         -P ${PROJECT_SOURCE_DIR}/tests/packaging/run_c_fortran_test.cmake)
     set_tests_properties(packaging.c_fortran PROPERTIES TIMEOUT 300 ENVIRONMENT OMP_NUM_THREADS=1)
   endif()
+  # Each consumer is configured and built with the same compiler as SOMA. An
+  # MPI wrapper picks its host compiler from the environment, so the values
+  # that were set when SOMA was configured travel with the test; otherwise a
+  # shell whose OMPI_CXX is nvcc_wrapper fails the consumer configure under a
+  # CUDA-language Kokkos while SOMA itself built.
+  set(_soma_wrapper_env "")
+  foreach(var OMPI_CXX OMPI_CC MPICH_CXX MPICH_CC CUDAHOSTCXX)
+    if(DEFINED ENV{${var}})
+      list(APPEND _soma_wrapper_env "${var}=$ENV{${var}}")
+    endif()
+  endforeach()
+  if(_soma_wrapper_env)
+    foreach(_soma_t packaging.find_package packaging.example_app packaging.c_fortran)
+      if(TEST ${_soma_t})
+        set_property(TEST ${_soma_t} APPEND PROPERTY ENVIRONMENT ${_soma_wrapper_env})
+      endif()
+    endforeach()
+  endif()
+  unset(_soma_wrapper_env)
 endif()

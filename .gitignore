@@ -7,3 +7,4 @@ CMakeUserPresets.json
 docs/_build/
 __pycache__/
 .superpowers/
+build-*/

@@ -1249,6 +1249,11 @@ SOMA never links VTK; it writes and reads legacy VTK files itself.
 - `SOMA_INSTALL` defaults to ON only when SOMA is the top-level project.
 - An out-of-tree packaging test installs to a clean prefix, builds a consumer, and runs it (at
   two ranks for MPI builds). It also works with multi-config generators through `ctest -C`.
+  The `OMPI_CXX`, `OMPI_CC`, `MPICH_CXX`, `MPICH_CC` and `CUDAHOSTCXX` values of the configure
+  environment travel with the packaging tests that build a consumer (`find_package`,
+  `example_app`, `c_fortran`), so each consumer sees the same host compiler behind an MPI
+  wrapper as SOMA did (a shell whose `OMPI_CXX` is `nvcc_wrapper` failed the consumer
+  configure under a CUDA-language Kokkos while SOMA itself had built).
 - `examples/app/`, a standalone CMake project that finds an installed SOMA with
   `find_package(soma)`: it builds or reads a mesh, refines it, remaps a density conservatively,
   writes a SOMA file and reads it back. `packaging.example_app` installs SOMA, builds it and runs
