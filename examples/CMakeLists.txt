@@ -6,16 +6,22 @@
 # with MPI).
 add_executable(laplacian_smooth laplacian_smooth.cpp)
 target_link_libraries(laplacian_smooth PRIVATE soma soma_warnings)
+soma_target_kokkos_sources(laplacian_smooth)
 add_executable(poisson poisson.cpp)
 target_link_libraries(poisson PRIVATE soma soma_warnings)
+soma_target_kokkos_sources(poisson)
 add_executable(advect advect.cpp)
 target_link_libraries(advect PRIVATE soma soma_warnings)
+soma_target_kokkos_sources(advect)
 add_executable(remap remap.cpp)
 target_link_libraries(remap PRIVATE soma soma_warnings)
+soma_target_kokkos_sources(remap)
 add_executable(refine refine.cpp)
 target_link_libraries(refine PRIVATE soma soma_warnings)
+soma_target_kokkos_sources(refine)
 add_executable(regional_refine regional_refine.cpp)
 target_link_libraries(regional_refine PRIVATE soma soma_warnings)
+soma_target_kokkos_sources(regional_refine)
 # The example's own arithmetic rounds as Python's: no fused multiply-adds (pipeline_arith.cpp only).
 # The Fortran pipeline links it too, for its digests and printing.
 add_library(pipeline_arith OBJECT pipeline_arith.cpp)
@@ -27,6 +33,7 @@ target_compile_options(pipeline_arith PRIVATE
   "$<$<CXX_COMPILER_ID:NVHPC,PGI>:-Mnofma>")
 add_executable(pipeline pipeline.cpp)
 target_link_libraries(pipeline PRIVATE soma soma_warnings pipeline_arith)
+soma_target_kokkos_sources(pipeline)
 
 if(SOMA_ENABLE_TESTS)
   set(in "${PROJECT_SOURCE_DIR}/data/64bricks_1khex.h5m")
