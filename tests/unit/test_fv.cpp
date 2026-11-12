@@ -50,7 +50,7 @@ using Velocity = Kokkos::Array<Real, 3>;
 
 namespace {
 
-constexpr std::array<Topology, 4> all = {Topology::tri, Topology::quad, Topology::tet, Topology::hex};
+constexpr std::array<Topology, 4> every_topology = {Topology::tri, Topology::quad, Topology::tet, Topology::hex};
 
 // A constant velocity.
 struct Uniform {
@@ -233,7 +233,7 @@ void expect_message(const Comm& c, const soma::HostMesh& mesh, const std::string
 // box; every boundary face is some rank's, once.
 TEST(Fv, CellsCloseAndFillTheBox) {
   const Comm c = Comm::world();
-  for (const Topology t : all) {
+  for (const Topology t : every_topology) {
     SCOPED_TRACE(soma::name(t));
     const soma::testing::BoxSpec spec = spec_of(t, 5);
     const soma::HostMesh mesh = box_part(c, spec, Part{.perturb = false, .smooth = true});
@@ -265,7 +265,7 @@ TEST(Fv, CellsCloseAndFillTheBox) {
 // means.
 TEST(Fv, LeastSquaresRecoversLinearGradients) {
   const Comm c = Comm::world();
-  for (const Topology t : all) {
+  for (const Topology t : every_topology) {
     SCOPED_TRACE(soma::name(t));
     const soma::HostMesh mesh = box_part(c, spec_of(t, 6));
     const soma::detail::FvPlan p = soma::detail::fv_plan(mesh);
@@ -317,7 +317,7 @@ TEST(Fv, LeastSquaresRecoversLinearGradients) {
 // same value: to rounding, step after step.
 TEST(Fv, ConstantStatesStay) {
   const Comm c = Comm::world();
-  for (const Topology t : all) {
+  for (const Topology t : every_topology) {
     for (const FvScheme scheme : schemes) {
       SCOPED_TRACE(testing::Message() << soma::name(t) << " scheme " << static_cast<int>(scheme));
       const soma::HostMesh mesh = box_part(c, spec_of(t, 6));
@@ -341,7 +341,7 @@ TEST(Fv, TheTotalIsConserved) {
   const bool saved = soma::reproducible();
   for (const bool exact : {false, true}) {
     soma::set_reproducible(exact);
-    for (const Topology t : all) {
+    for (const Topology t : every_topology) {
       for (const FvScheme scheme : schemes) {
         SCOPED_TRACE(testing::Message() << soma::name(t) << " exact " << exact << " scheme "
                                         << static_cast<int>(scheme));
@@ -364,7 +364,7 @@ TEST(Fv, TheTotalIsConserved) {
 // On any partition, the steps are the serial ones bit for bit.
 TEST(Fv, DistributedStepsAreTheSerialOnesBitForBit) {
   const Comm c = Comm::world();
-  for (const Topology t : all) {
+  for (const Topology t : every_topology) {
     for (const FvScheme scheme : schemes) {
       const soma::testing::BoxSpec spec = spec_of(t, 6);
       const soma::HostMesh whole = box_part(Comm::self(), spec);
@@ -413,7 +413,7 @@ TEST(Fv, TheLargestStepIsTheCellCrossingTime) {
 // A bump carried by a uniform flow: the error falls at first order.
 TEST(Fv, UpwindConvergesAtFirstOrder) {
   const Comm c = Comm::world();
-  for (const Topology t : all) {
+  for (const Topology t : every_topology) {
     SCOPED_TRACE(soma::name(t));
     std::vector<Real> errors;
     for (const int n : solid(t) ? std::vector<int>{8, 16, 32} : std::vector<int>{16, 32, 64}) {
@@ -438,7 +438,7 @@ TEST(Fv, BoundedConvergesAtSecondOrder) {
   const Comm c = Comm::world();
   const soma::FvOptions unlimited{.scheme = FvScheme::bounded, .limit = false};
   const soma::FvOptions limited{.scheme = FvScheme::bounded};
-  for (const Topology t : all) {
+  for (const Topology t : every_topology) {
     for (const bool warped : {false, true}) {
       SCOPED_TRACE(testing::Message() << soma::name(t) << " warped " << warped);
       const std::vector<int> sizes = t == Topology::hex   ? std::vector<int>{12, 24, 48}
@@ -464,7 +464,7 @@ TEST(Fv, BoundedConvergesAtSecondOrder) {
 // nothing or 1 flowing in. Without the limiter the same steps overshoot.
 TEST(Fv, BoundedStaysWithinTheInitialRange) {
   const Comm c = Comm::world();
-  for (const Topology t : all) {
+  for (const Topology t : every_topology) {
     const int n = solid(t) ? 8 : 16;
     const soma::testing::BoxSpec spec{n, n, solid(t) ? n : 1, t, 1.0, 1.0, 1.0};
     const soma::HostMesh perturbed = box_part(c, spec);
@@ -566,7 +566,7 @@ TEST(Fv, RelaxedIsSecondOrderInTheMaximumNorm) {
 TEST(Fv, RelaxedStaysWithinItsRange) {
   const Comm c = Comm::world();
   const soma::FvOptions within{.scheme = FvScheme::bounded, .relax = true, .lower = 0, .upper = 1};
-  for (const Topology t : all) {
+  for (const Topology t : every_topology) {
     const int n = solid(t) ? 8 : 16;
     const soma::testing::BoxSpec spec{n, n, solid(t) ? n : 1, t, 1.0, 1.0, 1.0};
     const soma::HostMesh perturbed = box_part(c, spec);
@@ -673,7 +673,7 @@ TEST(Fv, BadMeshesThrowOnEveryRank) {
 // steps make no new extrema, and the steps are the serial ones bit for bit.
 TEST(Fv, HangingVerticesAreSubFaces) {
   const Comm c = Comm::world();
-  for (const Topology t : all) {
+  for (const Topology t : every_topology) {
     for (const int deal : {0, 1}) {
       for (const int rounds : {1, 2}) {
         SCOPED_TRACE(testing::Message() << soma::name(t) << " deal " << deal << " rounds " << rounds);
@@ -732,7 +732,7 @@ TEST(Fv, ConvergesAcrossCoarseFineFaces) {
   const soma::FvOptions unlimited{.scheme = FvScheme::bounded, .limit = false};
   const soma::FvOptions limited{.scheme = FvScheme::bounded};
   const auto rate = [](const std::vector<Real>& e, std::size_t k) { return std::log2(e[k - 1] / e[k]); };
-  for (const Topology t : all) {
+  for (const Topology t : every_topology) {
     SCOPED_TRACE(soma::name(t));
     const std::vector<int> sizes = t == Topology::tet   ? std::vector<int>{6, 12}
                                    : t == Topology::hex ? std::vector<int>{8, 16, 32}
