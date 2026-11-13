@@ -18,7 +18,9 @@
 // before it had schemes). Prints the totals before and after and the range of
 // u after. Writes u as the cell field "u", with the ghosts removed, to <out>
 // as a SOMA, MOAB .h5m or legacy VTK file by its extension
-// (soma::write_file). Exit status: 0 done, 1 failed, 2 bad arguments.
+// (soma::write_file). The fluxes and the steps run in Kokkos's default
+// execution space: on the GPU where Kokkos has one, each rank on the device
+// Kokkos gives it. Exit status: 0 done, 1 failed, 2 bad arguments.
 
 #include <cmath>
 #include <cstdio>
@@ -30,6 +32,7 @@
 
 #include "soma/algorithms/fv.hpp"
 #include "soma/io/mesh_file.hpp"
+#include "soma/core/transfer.hpp"
 #include "soma/parallel/comm.hpp"
 #include "soma/parallel/ghosts.hpp"
 #include "soma/runtime/scope_guard.hpp"
@@ -54,6 +57,9 @@ struct Rotation {
     return {-omega * s * dy, omega * s * dx, 0};
   }
 };
+
+// Where the steps run: the host's memory in a host-only Kokkos.
+using Mem = Kokkos::DefaultExecutionSpace::memory_space;
 
 }  // namespace
 
@@ -119,10 +125,15 @@ int main(int argc, char** argv) {
     const double width = rigid ? (hi[0] - lo[0]) / 8 : h / 6;
     double before = 0, after = 0, dt = 0, least = HUGE_VAL, most = -HUGE_VAL;
     {
-      const soma::FvSpace<Kokkos::HostSpace> space(comm, mesh, scheme);
+      // The mesh where the kernels run: the host's own storage when that is
+      // the host, a copy on the device otherwise.
+      const soma::Mesh<Mem> device = mesh.mirror_view<Mem>(soma::TransferOptions::everything());
+      const soma::FvSpace<Mem> space(comm, device, scheme);
       const auto phi = space.normal_flux(a);
-      const soma::View1<const double, Kokkos::HostSpace> fluxes(phi);
+      const soma::View1<const double, Mem> fluxes(phi);
       auto u = space.vector();
+      // The bump, set on the host (exp there, whatever the device's) and copied.
+      const auto start = Kokkos::create_mirror_view(Kokkos::HostSpace{}, u);
       const int d = mesh.dim();
       const auto m = mesh.view();
       for (soma::LO e = 0; e < space.cols(); ++e) {
@@ -133,27 +144,31 @@ int main(int argc, char** argv) {
         }
         const double r2 =
             (c[0] - bx) * (c[0] - bx) + (c[1] - by) * (c[1] - by) + (d == 3 ? (c[2] - bz) * (c[2] - bz) : 0);
-        u(e) = std::exp(-r2 / (width * width));
+        start(e) = std::exp(-r2 / (width * width));
       }
-      before = space.total(comm, soma::View1<const double, Kokkos::HostSpace>(u));
+      Kokkos::deep_copy(u, start);
+      before = space.total(comm, soma::View1<const double, Mem>(u));
       dt = cfl * space.max_dt(comm, fluxes);
       for (int n = 0; n < steps; ++n) space.step(comm, fluxes, u, dt);
-      after = space.total(comm, soma::View1<const double, Kokkos::HostSpace>(u));
+      after = space.total(comm, soma::View1<const double, Mem>(u));
+      const auto end = Kokkos::create_mirror_view_and_copy(Kokkos::HostSpace{}, u);
       for (soma::LO e = 0; e < space.rows(); ++e) {
-        least = std::fmin(least, u(e));
-        most = std::fmax(most, u(e));
+        least = std::fmin(least, end(e));
+        most = std::fmax(most, end(e));
       }
       least = comm.allreduce(least, soma::Op::min);
       most = comm.allreduce(most, soma::Op::max);
       auto field = mesh.fields().add_tag<double>("u", d, 1);
       const auto values = field.view();
-      for (soma::LO e = 0; e < space.cols(); ++e) values(e, 0) = u(e);
+      for (soma::LO e = 0; e < space.cols(); ++e) values(e, 0) = end(e);
     }
     mesh.remove_ghosts(comm);
     soma::write_file(comm, mesh, out, {.vtk_fields = std::vector<std::string>{"u"}});
     if (comm.rank() == 0) {
-      std::printf("%s: %s, %s flow, %d steps of %.3e; total %.15e before, %.15e after; u in [%.6e, %.6e]; wrote %s\n",
-                  argv[0], scheme_name.c_str(), flow.c_str(), steps, dt, before, after, least, most, out.c_str());
+      std::printf("%s: %s, %s flow, %d steps of %.3e in %s; total %.15e before, %.15e after; u in [%.6e, %.6e]; "
+                  "wrote %s\n",
+                  argv[0], scheme_name.c_str(), flow.c_str(), steps, dt, Kokkos::DefaultExecutionSpace::name(), before,
+                  after, least, most, out.c_str());
     }
     return 0;
   } catch (const std::exception& e) {

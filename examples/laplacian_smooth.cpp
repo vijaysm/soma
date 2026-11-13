@@ -7,19 +7,27 @@
 // ranks as it runs on), adds a ghost layer through vertices, smooths the
 // vertex coordinates by K Jacobi Laplacian sweeps (soma::laplacian_smooth;
 // the skin stays), removes the ghosts and writes <out> as a SOMA, MOAB .h5m
-// or legacy VTK file by its extension (soma::write_file). Exit status: 0
-// done, 1 failed, 2 bad arguments.
+// or legacy VTK file by its extension (soma::write_file). The sweeps run in
+// Kokkos's default execution space: on the GPU where Kokkos has one, each
+// rank on the device Kokkos gives it. Exit status: 0 done, 1 failed, 2 bad
+// arguments.
 
 #include <cstdio>
 #include <exception>
 #include <string>
 #include <vector>
 
+#include <Kokkos_Core.hpp>
+
 #include "soma/algorithms/laplacian.hpp"
 #include "soma/io/mesh_file.hpp"
+#include "soma/core/transfer.hpp"
 #include "soma/parallel/comm.hpp"
 #include "soma/parallel/ghosts.hpp"
 #include "soma/runtime/scope_guard.hpp"
+
+// Where the sweeps run: the host's memory in a host-only Kokkos.
+using Mem = Kokkos::DefaultExecutionSpace::memory_space;
 
 int main(int argc, char** argv) {
   const soma::ScopeGuard guard(argc, argv);
@@ -57,11 +65,19 @@ int main(int argc, char** argv) {
   try {
     soma::HostMesh mesh = soma::read_file(comm, in);
     mesh.add_ghosts(comm, soma::GhostOptions{1, 0, false});
-    const soma::SmoothReport report = soma::laplacian_smooth(comm, mesh, options);
+    soma::SmoothReport report;
+    {
+      // The mesh where the sweeps run: the host's own storage when that is
+      // the host, a copy on the device otherwise, whose coordinates come back.
+      soma::Mesh<Mem> device = mesh.mirror_view<Mem>(soma::TransferOptions::everything());
+      report = soma::laplacian_smooth(comm, device, options);
+      Kokkos::deep_copy(mesh.coords(), device.coords());
+    }
     mesh.remove_ghosts(comm);
     soma::write_file(comm, mesh, out, {.vtk_fields = std::vector<std::string>{}});
     if (comm.rank() == 0) {
-      std::printf("%s: %d sweep%s", argv[0], report.iterations, report.iterations == 1 ? "" : "s");
+      std::printf("%s: %d sweep%s in %s", argv[0], report.iterations, report.iterations == 1 ? "" : "s",
+                  Kokkos::DefaultExecutionSpace::name());
       if (options.tolerance > 0) std::printf(", last largest move %.3e", report.largest_move);
       std::printf("; wrote %s\n", out.c_str());
     }
