@@ -42,6 +42,14 @@ sphinx-build -W -b html docs docs/_build/html
 The same pages are converted to the GitHub wiki by `docs/wiki/build_wiki.py`; see
 [writing documentation](docs/developer/writing-docs.md).
 
-Changelog: [docs/CHANGELOG.md](docs/CHANGELOG.md).
+## Changelog
 
-License: BSD-3-Clause (see [LICENSE](LICENSE)).
+Details are available at [docs/CHANGELOG.md](docs/CHANGELOG.md).
+
+## License
+
+BSD-3-Clause (see [LICENSE](LICENSE)).
+
+## Acknowledgements
+
+FUSE was co-developed, reviewed, tested and brainstormed with Claude models. Its design is inspired by, and primarily driven by, decisions from earlier codes, among them MOAB, libMesh, deal.II and PETSc, and a variety of other computational science codes that the author has had the opportunity to work on over the years.
