@@ -22,6 +22,19 @@ target_link_libraries(soma_fortran PUBLIC soma_c)
 # which gfortran checks under its 2018 mode; ifort -stand f08 accepts it without a warning).
 target_compile_options(soma_fortran PRIVATE "$<$<COMPILE_LANG_AND_ID:Fortran,GNU>:-std=f2018>")
 
+# A Fortran program over a static SOMA links with the C++ driver (CMake prefers
+# it), which a SYCL Kokkos also needs for its device code. Intel Fortran puts a
+# program's main in for_main.o, which only its own driver adds.
+if(CMAKE_Fortran_COMPILER_ID MATCHES "^(Intel|IntelLLVM)$")
+  execute_process(COMMAND "${CMAKE_Fortran_COMPILER}" -print-file-name=for_main.o
+    OUTPUT_VARIABLE SOMA_FOR_MAIN OUTPUT_STRIP_TRAILING_WHITESPACE)
+  if(NOT IS_ABSOLUTE "${SOMA_FOR_MAIN}" OR NOT EXISTS "${SOMA_FOR_MAIN}")
+    message(FATAL_ERROR "Could not find the ${CMAKE_Fortran_COMPILER_ID} Fortran for_main.o")
+  endif()
+  target_link_libraries(soma_fortran INTERFACE
+    "$<$<AND:$<LINK_LANGUAGE:CXX>,$<STREQUAL:$<TARGET_PROPERTY:TYPE>,EXECUTABLE>>:${SOMA_FOR_MAIN}>")
+endif()
+
 if(SOMA_ENABLE_TESTS)
   if(SOMA_ENABLE_MPI)
     find_package(MPI REQUIRED COMPONENTS Fortran)

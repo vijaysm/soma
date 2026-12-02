@@ -41,7 +41,7 @@ function(soma_add_test name)
       set_tests_properties(${name}.np${np} PROPERTIES TIMEOUT 60 PROCESSORS ${np})
     endforeach()
   else()
-    gtest_discover_tests(${name} DISCOVERY_MODE PRE_TEST)
+    gtest_discover_tests(${name} DISCOVERY_MODE PRE_TEST DISCOVERY_TIMEOUT 60)
   endif()
 endfunction()
 
@@ -210,6 +210,8 @@ soma_add_test(test_handle_ref SOURCES unit/test_handle_ref.cpp)
 soma_add_test(test_family SOURCES unit/test_family.cpp)
 soma_add_test(test_field_commit SOURCES unit/test_field_commit.cpp)
 soma_add_test(test_exception_safety SOURCES unit/test_exception_safety.cpp)
+# backtrace_symbols names a statically linked Kokkos only from the dynamic symbol table.
+set_target_properties(test_exception_safety PROPERTIES ENABLE_EXPORTS ON)
 soma_add_test(test_device_structs SOURCES unit/test_device_structs.cpp)
 soma_add_test(test_static_lifetime SOURCES unit/test_static_lifetime.cpp)
 soma_add_test(test_move_noexcept SOURCES unit/test_move_noexcept.cpp)
@@ -346,7 +348,7 @@ if(SOMA_INSTALL)
       -DKOKKOS_SOURCE=${SOMA_KOKKOS_SOURCE} -DKOKKOS_DIR=${Kokkos_DIR}
       -DEXTRA_PREFIX=${SOMA_PACKAGING_SHADOW_PREFIX}
       -DENABLE_MPI=${SOMA_ENABLE_MPI} -DMPI_HOME=${MPI_HOME} -DSOMA_COMPAT=${SOMA_ENABLE_MOAB_COMPAT}
-      -DMPIEXEC=${MPIEXEC_EXECUTABLE}
+      -DMPIEXEC=${MPIEXEC_EXECUTABLE} -DLIBDIR=${CMAKE_INSTALL_LIBDIR}
       -P ${PROJECT_SOURCE_DIR}/tests/packaging/run_packaging_test.cmake)
   set_tests_properties(packaging.find_package PROPERTIES TIMEOUT 300)
   # examples/app, an application outside SOMA's tree, built against the

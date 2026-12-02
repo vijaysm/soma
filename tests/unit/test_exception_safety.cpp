@@ -12,6 +12,7 @@
 #include <string>
 #include <utility>
 #include <vector>
+#include <stdexcept>
 
 #include <gtest/gtest.h>
 #include <Kokkos_Core.hpp>
@@ -58,15 +59,20 @@ namespace soma_test {
 // no caller could recover from a failure. Such an allocation is not failed; the
 // next one is. backtrace_symbols prints mangled names, and the release is the
 // member `deallocate` of a Kokkos memory space, for example
-// `_ZNK6Kokkos9HostSpace10deallocateEPKcPvmm` (Kokkos::HostSpace::deallocate).
+// `_ZNK6Kokkos9HostSpace10deallocateEPKcPvmm` (Kokkos::HostSpace::deallocate),
+// or, where that is inlined, the destructor of a Kokkos allocation record, for
+// example `_ZN6Kokkos4Impl28SharedAllocationRecordCommonINS_9HostSpaceEED2Ev`.
 bool inside_kokkos_deallocate() {
   void* frames[32];
   const int depth = backtrace(frames, 32);
   char** symbols = backtrace_symbols(frames, depth);
   bool found = false;
   for (int i = 0; symbols != nullptr && i < depth && !found; ++i) {
-    found = std::strstr(symbols[i], "_ZNK6Kokkos") != nullptr &&
-            std::strstr(symbols[i], "10deallocate") != nullptr;
+    const char* s = symbols[i];
+    found = (std::strstr(s, "_ZNK6Kokkos") != nullptr && std::strstr(s, "10deallocate") != nullptr) ||
+            (std::strstr(s, "_ZN6Kokkos4Impl") != nullptr && std::strstr(s, "SharedAllocationRecord") != nullptr &&
+             (std::strstr(s, "ED0Ev") != nullptr || std::strstr(s, "ED1Ev") != nullptr ||
+              std::strstr(s, "ED2Ev") != nullptr));
   }
   std::free(symbols);
   return found;
@@ -106,6 +112,12 @@ Spc subset(const Reg& reg, LO count, std::vector<LO> lids) {
   return Spc(Dom::from_list(2, count, reg.epoch(), lids), Layout::per_entity());
 }
 
+// A device allocation (sycl::malloc_device, for one) can itself allocate on the
+// host; when that fails, Kokkos reports it as a std::runtime_error.
+bool kokkos_allocation_failure(const std::runtime_error& e) {
+  return std::strstr(e.what(), "Kokkos ERROR") != nullptr && std::strstr(e.what(), "failed to allocate") != nullptr;
+}
+
 // Runs `op` with the n-th allocation failing, for n = 0, 1, ... until it
 // succeeds. `after_failure(n)` runs (disarmed) after every failed attempt.
 // Returns the number of failed attempts.
@@ -118,6 +130,9 @@ long sweep(Op&& op, Check&& after_failure) {
       try {
         op();
       } catch (const std::bad_alloc&) {
+        failed = true;
+      } catch (const std::runtime_error& e) {
+        if (!kokkos_allocation_failure(e)) throw;
         failed = true;
       }
     }
@@ -259,6 +274,9 @@ long sweep_fresh(Make&& make, Op&& op, Check&& after_failure) {
       try {
         op(*fx);
       } catch (const std::bad_alloc&) {
+        failed = true;
+      } catch (const std::runtime_error& e) {
+        if (!kokkos_allocation_failure(e)) throw;
         failed = true;
       }
     }

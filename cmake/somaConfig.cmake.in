@@ -33,8 +33,10 @@ endif()
 # The Kokkos installed alongside SOMA must win over any other Kokkos on the
 # consumer's search path (it has the backends and ABI SOMA was built with).
 if(SOMA_KOKKOS_SOURCE STREQUAL "fetched" AND NOT Kokkos_DIR)
-  set(Kokkos_DIR "${PACKAGE_PREFIX_DIR}/lib/cmake/Kokkos" CACHE PATH
+  set(Kokkos_DIR "${PACKAGE_PREFIX_DIR}/@CMAKE_INSTALL_LIBDIR@/cmake/Kokkos" CACHE PATH
     "Kokkos installed alongside SOMA" FORCE)
+elseif(NOT Kokkos_DIR AND NOT "@Kokkos_DIR@" STREQUAL "")
+  set(Kokkos_DIR "@Kokkos_DIR@")
 endif()
 find_dependency(Kokkos 5.0)
 if(SOMA_ENABLE_MPI)
@@ -45,6 +47,10 @@ if(SOMA_ENABLE_KOKKOSKERNELS)
     set(KokkosKernels_DIR "@KokkosKernels_DIR@")
   endif()
   find_dependency(KokkosKernels)
+  # oneMKL's SYCL libraries, which a SYCL KokkosKernels' Kokkos::MKL leaves out.
+  if(TARGET Kokkos::MKL AND NOT "@SOMA_MKL_SYCL_LIBRARIES@" STREQUAL "")
+    set_property(TARGET Kokkos::MKL APPEND PROPERTY INTERFACE_LINK_LIBRARIES "@SOMA_MKL_SYCL_LIBRARIES@")
+  endif()
 endif()
 if(SOMA_ENABLE_ARBORX)
   if(NOT ArborX_DIR AND NOT "@ArborX_DIR@" STREQUAL "")

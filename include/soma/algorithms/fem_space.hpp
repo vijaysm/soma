@@ -333,7 +333,7 @@ class FemSpace {
     if constexpr (std::is_same_v<MemSpace, Kokkos::HostSpace>) {
       host = &mesh;
     } else {
-      mirror.emplace(mesh.template mirror<Kokkos::HostSpace>());
+      mirror.emplace(mesh.template mirror<Kokkos::HostSpace>(TransferOptions::everything()));
       host = &*mirror;
     }
     const bool bad = mesh.edited() || !detail::fem_supported(*host) ||
@@ -467,7 +467,7 @@ class FemSpace {
 
   /// A vector of zeros, one entry per vertex.
   View1<Real, MemSpace> vector(const char* label = "soma::FemSpace::vector") const {
-    return View1<Real, MemSpace>(label, static_cast<std::size_t>(cols_));
+    return View1<Real, MemSpace>(std::string(label), static_cast<std::size_t>(cols_));
   }
 
   /// The rows' sparsity, values zero: each owned vertex with the vertices

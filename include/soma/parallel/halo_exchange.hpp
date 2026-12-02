@@ -255,7 +255,7 @@ class HaloExchange {
   using Lids = Kokkos::View<const LO*, MemSpace>;
 
   static Lids to_space(const std::vector<LO>& v, const char* label) {
-    Kokkos::View<LO*, Kokkos::HostSpace> h(label, v.size());
+    Kokkos::View<LO*, Kokkos::HostSpace> h(std::string(label), v.size());
     std::copy(v.begin(), v.end(), h.data());
     return Kokkos::create_mirror_view_and_copy(MemSpace{}, h);
   }

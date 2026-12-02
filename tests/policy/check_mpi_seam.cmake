@@ -3,6 +3,7 @@
 
 # Fails if SOMA_ENABLE_MPI is tested anywhere outside the Comm seam. Keeps
 # MPI-only code paths from hiding where a shared-memory build never compiles them.
+cmake_policy(VERSION 3.20)
 set(allowed
   include/soma/parallel/comm.hpp
   src/parallel/comm_mpi.cpp

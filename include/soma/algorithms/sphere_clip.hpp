@@ -145,17 +145,17 @@ KOKKOS_INLINE_FUNCTION Real clip_great_circle(const SpherePolygon& s, const Sphe
 KOKKOS_INLINE_FUNCTION void cube_face(const Point3& d, Point3& f, Point3& u, Point3& v) {
   const Real ax = Kokkos::fabs(d.x), ay = Kokkos::fabs(d.y), az = Kokkos::fabs(d.z);
   if (ax >= ay && ax >= az) {
-    const Real s = d.x >= 0 ? 1 : -1;
+    const Real s = d.x >= 0 ? Real{1} : Real{-1};
     f = {s, 0, 0};
     u = {0, s, 0};
     v = {0, 0, 1};
   } else if (ay >= az) {
-    const Real s = d.y >= 0 ? 1 : -1;
+    const Real s = d.y >= 0 ? Real{1} : Real{-1};
     f = {0, s, 0};
     u = {0, 0, s};
     v = {1, 0, 0};
   } else {
-    const Real s = d.z >= 0 ? 1 : -1;
+    const Real s = d.z >= 0 ? Real{1} : Real{-1};
     f = {0, 0, s};
     u = {s, 0, 0};
     v = {0, 1, 0};

@@ -165,7 +165,7 @@ KOKKOS_INLINE_FUNCTION int shape(Topology t, const Real* xi, Real* n, Real (*dn)
   if (t == Topology::tri || t == Topology::tet) {
     const int d = t == Topology::tri ? 2 : 3;
     n[0] = 1;
-    for (int j = 0; j < 3; ++j) dn[0][j] = j < d ? -1 : 0;
+    for (int j = 0; j < 3; ++j) dn[0][j] = j < d ? Real{-1} : Real{0};  // Real operands: icpx for PVC turns the int -1 into +1
     for (int j = 0; j < d; ++j) n[0] -= xi[j];
     for (int a = 1; a <= d; ++a) {
       n[a] = xi[a - 1];
