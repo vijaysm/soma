@@ -466,8 +466,8 @@ class FemSpace {
   bool reproducible() const noexcept { return reproducible_; }  // soma::reproducible() when made
 
   /// A vector of zeros, one entry per vertex.
-  View1<Real, MemSpace> vector(const char* label = "soma::FemSpace::vector") const {
-    return View1<Real, MemSpace>(std::string(label), static_cast<std::size_t>(cols_));
+  View1<Real, MemSpace> vector(const std::string& label = "soma::FemSpace::vector") const {
+    return View1<Real, MemSpace>(label, static_cast<std::size_t>(cols_));
   }
 
   /// The rows' sparsity, values zero: each owned vertex with the vertices
