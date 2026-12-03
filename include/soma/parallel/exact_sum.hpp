@@ -52,7 +52,7 @@ namespace exact {
 inline constexpr int digits = 68;      ///< 32 bits each, from 2^-1074 up
 inline constexpr int radix_bits = 32;  ///< a word holds 2^31 digits' worth of carries
 inline constexpr std::int64_t terms_per_pass = std::int64_t{1} << 28;
-inline constexpr int most_sums_on_device = 2;  // in one kernel, off the host
+inline constexpr int most_sums_on_device = 2;  ///< in one kernel, off the host
 
 /// Adds the finite double x to the digits d, exactly.
 KOKKOS_INLINE_FUNCTION void add(std::int64_t* d, Real x) {
@@ -141,7 +141,7 @@ struct ExactSums {
   KOKKOS_INLINE_FUNCTION Real value(int k) const {
     return nonfinite[k] != 0 ? Kokkos::Experimental::quiet_NaN_v<Real> : exact::to_real(d[k]);
   }
-  // Sum k becomes sum j of o.
+  /// Sum k becomes sum j of o.
   template <int J>
   void set(int k, const ExactSums<J>& o, int j) {
     for (int i = 0; i < exact::digits; ++i) d[k][i] = o.d[j][i];

@@ -25,12 +25,12 @@ using UView1 = Kokkos::View<const T*, Kokkos::LayoutLeft, MemSpace,
 
 namespace detail {
 
-// Touches one byte per page of a host View from every host thread. A fresh
-// large allocation is unmapped until written, and a device-to-host copy into
-// it is staged by the driver, which faults the pages one at a time: measured
-// at 1.85 GB/s against 5.4 GB/s into mapped pages on a PCIe 2.0 x16 link
-// (bench_backends mirror_out, GTX 1050 Ti). Faulting them here first runs
-// the faults on the host backend's threads.
+/// Touches one byte per page of a host View from every host thread. A fresh
+/// large allocation is unmapped until written, and a device-to-host copy into
+/// it is staged by the driver, which faults the pages one at a time: measured
+/// at 1.85 GB/s against 5.4 GB/s into mapped pages on a PCIe 2.0 x16 link
+/// (bench_backends mirror_out, GTX 1050 Ti). Faulting them here first runs
+/// the faults on the host backend's threads.
 template <class V>
 void prefault(const V& v) {
   constexpr std::size_t page = 4096;
@@ -45,8 +45,8 @@ void prefault(const V& v) {
   Kokkos::DefaultHostExecutionSpace{}.fence();
 }
 
-// A deep copy of src into a new uninitialized View in Dst, with the pages of
-// a host destination mapped before a copy from a space the host cannot read.
+/// A deep copy of src into a new uninitialized View in Dst, with the pages of
+/// a host destination mapped before a copy from a space the host cannot read.
 template <class Dst, class V>
 auto mirror_and_copy(const V& src) {
   auto out = Kokkos::create_mirror(Kokkos::view_alloc(Dst{}, Kokkos::WithoutInitializing), src);

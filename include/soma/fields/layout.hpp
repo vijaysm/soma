@@ -35,6 +35,7 @@ struct Layout {
   // Factories and the comparison are device-callable: kernels build and
   // compare layouts, and without -expt-relaxed-constexpr nvcc would otherwise
   // only warn and leave the device call undefined.
+
   static KOKKOS_INLINE_FUNCTION constexpr Layout per_entity() noexcept { return Layout{}; }
 
   static KOKKOS_INLINE_FUNCTION constexpr Layout element_nodes(
