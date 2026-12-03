@@ -189,12 +189,13 @@ if(SOMA_ENABLE_PYTHON)
   set_target_properties(soma PROPERTIES POSITION_INDEPENDENT_CODE ON)
 endif()
 target_compile_features(soma PUBLIC cxx_std_20)
-# Intel compilers default to -fp-model=fast (no NaNs, subnormals flushed);
-# SOMA's IEEE checks and bit-for-bit results need the precise model the others use.
-# Without contraction too, a SYCL kernel rounds as the host does (the device
-# code generator fuses multiply-adds that baseline x86-64 cannot).
+# IEEE semantics in every build: Intel compilers default to -fp-model=fast (no
+# NaNs, subnormals flushed), and SOMA's checks for non-finite values need the
+# precise model the other compilers use by default. Contraction (a * b + c as
+# one fused multiply-add) is a separate choice, left to each compiler unless
+# SOMA_REPRODUCIBLE=ON turns it off on every backend (cmake/SomaReproducible.cmake).
 target_compile_options(soma PUBLIC
-  "$<$<COMPILE_LANG_AND_ID:CXX,IntelLLVM>:-fp-model=precise;-ffp-contract=off>"
+  "$<$<COMPILE_LANG_AND_ID:CXX,IntelLLVM>:-fp-model=precise>"
   "$<$<COMPILE_LANG_AND_ID:C,IntelLLVM>:-fp-model=precise>"
   "$<$<COMPILE_LANG_AND_ID:Fortran,Intel,IntelLLVM>:-fp-model=precise>")
 soma_target_reproducible(soma)

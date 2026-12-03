@@ -112,6 +112,132 @@ All notable changes to SOMA are recorded here. The format follows
 - Output: SOMA snapshots and `.npy` latitude-longitude fields (NaN over land).
   `--io-aggregators M` reads and writes SOMA files through M ranks, for filesystems such as NFS.
 
+### GPU portability
+
+One set of rules for CUDA, HIP and SYCL builds, from the CUDA work on a GTX 1050 Ti (nvcc 12.5,
+Kokkos 5.2.0 as the CMake CUDA language) and the SYCL work on Aurora (icpx, Kokkos 5.1.1 with
+the legacy View, KokkosKernels with oneMKL).
+
+Build and floating point:
+
+- SOMA follows the compile language of the Kokkos it uses. With a Kokkos built as the CMake
+  CUDA or HIP language (`Kokkos_ENABLE_COMPILE_AS_CMAKE_LANGUAGE=ON`, installed or fetched),
+  every SOMA source is compiled as that language with the Kokkos standard and GPU
+  architectures, and the C++ compiler becomes nvcc's host compiler (`CMAKE_CUDA_HOST_COMPILER`,
+  unless set), so MPI wrappers keep working. `nvcc_wrapper` as the C++ compiler is then a
+  configure error. The installed `somaConfig.cmake` does the same for consumers and provides
+  `soma_target_kokkos_sources(<target>)`; the library, the compat library, the examples, the
+  tools, the tests and the benchmarks use it. The configure summary reports `lang=`. A SYCL
+  build stays C++.
+- IEEE semantics in every build: icpx gets `-fp-model=precise` (C, C++ and Fortran) on the
+  library and its consumers, since its default `-fp-model=fast` assumes no NaNs and flushes
+  subnormals, which SOMA's checks for non-finite values do not survive.
+- Contraction (`a * b + c` as one fused multiply-add) is left to each compiler unless
+  `SOMA_REPRODUCIBLE=ON` (off by default) turns it off on every backend, so a kernel rounds the
+  same on the host and on a device. The option adds the compile flags that keep floating-point
+  arithmetic as written, chosen for the compiler and the Kokkos backend
+  (`cmake/SomaReproducible.cmake`), to the library and to every target that links it, an
+  installed SOMA's consumers included, and records `SOMA_REPRODUCIBLE_BUILD` in
+  `soma/config.hpp`. It is flags only: the run-time switch `soma::reproducible()` starts off in
+  every build and is asked for by itself (`SOMA_REPRODUCIBLE=1` in the environment,
+  `--soma-reproducible`, `set_reproducible(true)`). The flags: `-ffp-contract=off` for GCC,
+  Clang and AppleClang; `-fp-model=precise -ffp-contract=off` for IntelLLVM, which also reach
+  SYCL device code; `-Kieee -Mnofma` for NVHPC; `-fmad=false` and the host compiler's flags
+  through `-Xcompiler` for nvcc (`nvcc_wrapper` as the C++ compiler takes `-fmad=false` and the
+  host flags); and `-ffp-contract=off` for Clang compiling CUDA or HIP. A compiler without flags
+  here, a flag the compiler does not take, and fast-math flags in `CMAKE_<LANG>_FLAGS` are
+  configure errors. The configure summary reports `reproducible=` with the flags. Verified
+  with g++ 13 and nvcc 12.5; the icpx flags are the ones the Aurora suite passed with; the
+  others are untested, and the cost in speed is not measured.
+- With a SYCL KokkosKernels, oneMKL's SYCL BLAS and sparse libraries, which its `Kokkos::MKL`
+  leaves out, are linked in the build and by `somaConfig.cmake`.
+
+Library:
+
+- A field registry mirror across memory spaces compiles: the family key
+  (`detail::FamilyKey`) is one type for every memory space (nested in the class template, a
+  host-to-device mirror did not compile).
+- `Layout`'s factories and comparison are device-callable (`KOKKOS_INLINE_FUNCTION`). Without
+  `-expt-relaxed-constexpr` nvcc only warned about a kernel calling them and the device call
+  returned zeros.
+- `FemSpace` on a device mesh mirrors it to the host with its fields, so the halo exchange of
+  its setup finds `soma:sharing` on more than one rank.
+- Constants in device conditionals are written as `Real` (`Real{-1} : Real{0}`): icpx for PVC
+  turned the `int` -1 of a conditional into +1, tripling some tets' Jacobians on the device.
+- View labels reach View constructors as `std::string`: the legacy View rejects `const char*`.
+- A kernel reduces at most two exact sums off the host (`exact::most_sums_on_device`, checked
+  by `reduce_exact` when compiled): Kokkos's Cuda reduction holds 34 values in a block's 48 KiB
+  of shared memory, and one sum is 552 bytes. A reproducible CG solve sums (b, b) in a pass of
+  its own, with the same bits; it threw on a CUDA device before.
+- A mirror from a space the host cannot read into a host space maps the pages of every
+  destination View of 1 MiB or more from the host backend's threads before the copy. A fresh
+  allocation is unmapped until written, and the CUDA driver stages a pageable destination and
+  faults its pages one at a time: on a PCIe 2.0 x16 link (GTX 1050 Ti) those copies ran at
+  1.85 GB/s against 5.4 GB/s into mapped pages, so `mirror_out` of a 2M-hex mesh with every
+  graph took 0.60 s and now takes 0.40 s (4M quads: 0.44 s to 0.30 s). Not measured on other
+  devices.
+- The three examples (`laplacian_smooth`, `poisson`, `advect`) compute in
+  `Kokkos::DefaultExecutionSpace`, on the GPU of a GPU build: the mesh is mirrored to that
+  space's memory (aliased on the host), and the result copied back for the file. Each names the
+  space in its message.
+
+Tests and packaging:
+
+- Device parity: `test_mirror_roundtrip` sends every topology fixture (a hex box and planar
+  boxes in curve order, the mixed 3D mesh, merged polygons, a mesh with shared and ghost
+  elements) with derived sides, every graph and three committed fields to the other memory
+  space and back, and compares the return exactly. The mesh-domain and static-lifetime suites
+  run typed over the host and the device memory space. The smoke test asserts the device is
+  the default execution space on a device build.
+- A device result is compared with the host's bit for bit on a host default space and in a
+  `SOMA_REPRODUCIBLE=ON` build, and within a bound on a device otherwise:
+  `FemSpace.DefaultMemorySpaceAssemblesTheHostMatrix` (8 epsilon of the largest entry),
+  `Fv.DefaultMemorySpaceStepsAsTheHost` (256 epsilon after 30 steps),
+  `Cg.DefaultMemorySpaceSolvesAsTheHost` (iterations within one, values within 1e-9), and the
+  example totals (the last three digits). `Laplacian.DefaultMemorySpaceSweepsAsTheHost` is bit
+  for bit in any build. Measured margins on a GTX 1050 Ti with nvcc 12.5: 1.25 epsilon, half an
+  epsilon, the same count and 2e-16.
+- View structs: a SOMA view struct is trivially copyable and trivially destructible wherever
+  this Kokkos build's own unmanaged View is (under nvcc Kokkos gives View a user-provided copy
+  constructor, and the legacy View is not trivially copyable). Kokkos still copies them
+  bytewise into kernels (`DeviceStructs.ViewsSurviveAByteCopy`).
+- The exception-safety test: the replaced `operator new` is host-only (nvcc compiles it for the
+  device too); the test exports its symbols, so a statically linked Kokkos is visible to
+  `backtrace_symbols`; frames of Kokkos's allocation-record destructors count as Kokkos's
+  deallocation; and Kokkos's "failed to allocate" `std::runtime_error` counts as an injected
+  failure (a SYCL device allocation allocates on the host).
+- The MPI unit tests run every rank count of theirs, up to eight, on any node
+  (`cmake/SomaTesting.cmake`): the ranks of a GPU build share its GPUs, and a test of more
+  ranks than the node has cores carries the environment that lets Open MPI 4 and 5
+  oversubscribe, with one unbound host thread for each rank. Other launchers ignore it.
+- `SOMA_TEST_GPUS` (`AUTO` or a count) is the number of GPUs the example tests of a GPU build
+  use, one MPI rank each. `AUTO` counts the GPUs of the configuring node with the backend's
+  tool: `nvidia-smi` (CUDA), `sycl-ls` (SYCL, the GPUs of one backend, Level Zero first) or
+  `rocm-smi` (HIP), and takes one, with a message, when it cannot. The SYCL and HIP counts are
+  untested.
+- After `MPI_Abort`, the Fortran failure tests ignore the lines Cray PALS prints for the ranks
+  it signals. gtest discovery has a 60 s timeout. The policy script sets the project's CMake
+  policy range, which `IN_LIST` needs in script mode.
+- Packaging: every installed path follows `CMAKE_INSTALL_LIBDIR` (`lib64` on some systems);
+  `somaConfig.cmake` records the location of an installed Kokkos, and the install
+  includes `SomaKokkosLanguage.cmake`; the `OMPI_CXX`, `OMPI_CC`, `MPICH_CXX`, `MPICH_CC` and
+  `CUDAHOSTCXX` values of the configure environment travel with the packaging tests that build
+  a consumer; an Intel Fortran program linked by the C++ driver gets `for_main.o`. With
+  `SOMA_ENABLE_MOAB_REFERENCE=ON`, the HDF5 config whose targets MOAB links by name is loaded
+  from the `HDF5_DIR` MOAB records when MOAB's own path misses.
+
+Benchmarks:
+
+- `bench/bench_backends` times SOMA against itself on every execution space of the build
+  (Serial, the host parallel backend, the device) on generated boxes in curve order: lean
+  mirror in, derivation, vertex-to-element, both bridges, an element traversal kernel, a vertex
+  walk kernel, and the copy of everything back to the host. Every workflow checksums its result
+  where it ran, and the spaces must agree or the run exits 2. It builds with
+  `SOMA_ENABLE_BENCHMARKS=ON`; with tests on, a tiny run is a ctest. `bench/run_backends.sh`
+  sweeps the thread count; `bench/compare_bench.py` diffs two runs against the measurement
+  spread; `bench/scaling_table.py` summarizes one run; `bench/results/` holds baselines. Every
+  benchmark row records the execution space, the git commit, and the host and device backends.
+
 ## [0.1.0] - 2026-11-23
 
 The first release. It is verified on host backends only: the suite (2021 tests, MPI at 1 to 8
@@ -130,49 +256,9 @@ ranks) passes on macOS arm64 with AppleClang 21, gfortran 16, MPICH, HDF5 1.14 a
 - `SOMA_KOKKOS_GPU` selects the GPU backend of a fetched Kokkos (`AUTO`, `NONE`, `CUDA`,
   `HIP`, `SYCL`). A request the compiler cannot build is a configure error, never a silent CPU
   fallback.
-- SOMA follows the compile language of the Kokkos it uses. With a Kokkos built as the CMake
-  CUDA or HIP language (`Kokkos_ENABLE_COMPILE_AS_CMAKE_LANGUAGE=ON`, installed or fetched),
-  every SOMA source is compiled as that language with the Kokkos standard and GPU
-  architectures, and the C++ compiler becomes nvcc's host compiler (`CMAKE_CUDA_HOST_COMPILER`,
-  unless set), so MPI wrappers keep working. `nvcc_wrapper` as the C++ compiler is then a
-  configure error. The installed `somaConfig.cmake` does the same for consumers and provides
-  `soma_target_kokkos_sources(<target>)`. The configure summary reports `lang=`.
 - `SOMA_GPU_AWARE_MPI` (`AUTO`, `ON`, `OFF`) records whether device buffers may be passed to
   MPI as `SOMA_GPU_AWARE_MPI_DEFAULT` in the generated `soma/config.hpp`. No exchange reads it
   yet: messages are staged through host memory.
-- `SOMA_REPRODUCIBLE=ON` (off by default) makes a kernel round the same on the host and on a
-  device. It adds the compile flags that keep floating-point arithmetic as written, chosen
-  for the compiler and the Kokkos backend (`cmake/SomaReproducible.cmake`), to the library and
-  to every target that links it, an installed SOMA's consumers included, and records
-  `SOMA_REPRODUCIBLE_BUILD` in `soma/config.hpp`. It is flags only: the run-time switch
-  `soma::reproducible()` starts off in every build and is asked for by itself
-  (`SOMA_REPRODUCIBLE=1` in the environment, `--soma-reproducible`, `set_reproducible(true)`).
-  The flags: `-ffp-contract=off` for GCC, Clang and AppleClang; `-fp-model=precise` with it for
-  IntelLLVM; `-Kieee -Mnofma` for NVHPC; `-fmad=false` and the host compiler's flags through
-  `-Xcompiler` for nvcc, which contracts `a * b + c` into an fma in device kernels by default
-  (`nvcc_wrapper` as the C++ compiler takes `-fmad=false` and the host flags); and
-  `-ffp-contract=off` for Clang compiling CUDA or HIP. A compiler without flags here, a flag
-  the compiler does not take, and fast-math flags in `CMAKE_<LANG>_FLAGS` are configure
-  errors; a SYCL Kokkos gets a warning that its device kernels are unverified. The configure
-  summary reports `reproducible=` with the flags. Verified with g++ 13 and nvcc 12.5 (the
-  CMake CUDA language); the other compilers' flags are untested, and the cost in speed of the
-  flags is not measured.
-- `SOMA_TEST_GPUS` (`AUTO` or a count) is the number of GPUs the example tests of a GPU build
-  use, one MPI rank each: one GPU keeps them to a single rank on that device, N GPUs add runs
-  at N ranks (`example_*.np<N>`), where Kokkos gives each rank of a node a device of its own
-  and `MPIEXEC_PREFLAGS` place the ranks on nodes. `AUTO` counts the GPUs `nvidia-smi` lists on
-  the configuring node (one, with a message, when it cannot); for GPUs across nodes, give the
-  count. A host-only build keeps the two-rank runs. Only the single-GPU case has been run (and
-  two ranks sharing that GPU, with `SOMA_TEST_GPUS=2`).
-- The MPI unit tests run every rank count of theirs, up to eight, on any node
-  (`cmake/SomaTesting.cmake`): the ranks of a GPU build share its GPUs (all of them the one
-  GPU of a single-GPU node), and a test of more ranks than the node has cores carries the
-  environment that lets Open MPI 4 and 5 oversubscribe and keeps each rank to one unbound
-  host thread, so a plain `ctest` passes them. Run with Open MPI 5.0.9 on four cores and one
-  GTX 1050 Ti: the 70 tests of 5 to 8 ranks pass `ctest -j 1` with no environment set by hand,
-  and the 24 eight-rank tests peak at 703 MiB of the card's 4096 (sampled every 100 ms). Open
-  MPI 4 and other launchers are untested, and a node whose launcher has fewer slots than
-  cores (a batch allocation) still needs its own oversubscription setting.
 - On AppleClang, SOMA seeds `FindOpenMP` from Homebrew libomp so that Kokkos with its OpenMP
   backend can be found.
 - The configure summary line reports the Kokkos source, host and GPU backends, MPI, tests,
@@ -344,12 +430,6 @@ SOMA never links VTK; it writes and reads legacy VTK files itself.
   field registry. Copies are spelled `clone()`, `mirror<Space>()` and `mirror_view<Space>()`;
   accessors reject a dimension outside [0, 3], and `view()` is deleted on temporaries.
 - `soma::MeshView` is the device-copyable kernel handle of unmanaged Views.
-- A field registry mirror across memory spaces compiles: the family key is one type for every
-  memory space (nested in the class template, a host-to-device mirror did not compile).
-- `Layout`'s factories and comparison are device-callable (`KOKKOS_INLINE_FUNCTION`). Without
-  `-expt-relaxed-constexpr` (a Kokkos built with `Kokkos_ENABLE_CUDA_CONSTEXPR=OFF`, the
-  default for the fetched 5.1.0) nvcc only warned about a kernel calling them and the device
-  call returned zeros.
 - `soma::TransferOptions` selects the dimensions, coordinates and fields a mirror copies.
   Keeping elements or coordinates without the vertices is rejected.
 - `soma::MeshBuilder` assembles a mesh from vertex and element blocks given by global ids,
@@ -383,13 +463,6 @@ SOMA never links VTK; it writes and reads legacy VTK files itself.
   (`AdjSource::copy`) or built on the destination (`AdjSource::rebuild`, the default). A graph
   needs both of its dimensions in `dims`. `clone()` copies every held graph. A memory space
   without a default execution space compiles, and asking it to rebuild throws.
-- A mirror from a space the host cannot read into a host space maps the pages of every
-  destination View of 1 MiB or more from the host backend's threads before the copy. A fresh
-  allocation is unmapped until written, and the CUDA driver stages a pageable destination and
-  faults its pages one at a time: on a PCIe 2.0 x16 link (GTX 1050 Ti) those copies ran at
-  1.85 GB/s against 5.4 GB/s into mapped pages, so `mirror_out` of a 2M-hex mesh with every
-  graph took 0.60 s and now takes 0.40 s (4M quads: 0.44 s to 0.30 s). Host-to-device and
-  host-to-host copies are unchanged.
 
 ### Entity sets and value kinds
 
@@ -1004,15 +1077,6 @@ SOMA never links VTK; it writes and reads legacy VTK files itself.
   `fortran.pipeline.*`).
 - The page "From iMOAB" places each iMOAB function of MOAB 5.6.0 on SOMA's. The coupler calls
   (send and receive, communication graphs, coverage, map files) are not in this release.
-- The three examples compute in `Kokkos::DefaultExecutionSpace`, on the GPU of a GPU build:
-  the mesh is mirrored to that space's memory (aliased on the host), smoothed, solved on or
-  advected there, and the result copied back for the file. Each names the space in its
-  message.
-- A reproducible CG solve no longer throws on a CUDA device ("requested too much L0 scratch
-  memory"): its first kernel reduced three exact sums, 1656 bytes a value, and Kokkos's Cuda
-  reduction holds 34 values in a block's 48 KiB of shared memory. (b, b) is now a pass of its
-  own, once a solve, with the same bits; `reduce_exact` refuses more than two sums in a
-  device kernel when compiled.
 
 ### Testing
 
@@ -1022,16 +1086,6 @@ SOMA never links VTK; it writes and reads legacy VTK files itself.
 - GoogleTest harness with a shared `main` that creates the runtime scope first and agrees on
   the exit code across ranks. `soma_add_test` registers an MPI test once per rank count given
   in `RANKS` (most tests use 1, 2, 3, 4, 5, 7 and 8) with a 60 second timeout.
-- Device parity: `test_mirror_roundtrip` sends every topology fixture (a hex box and planar
-  boxes in curve order, the mixed 3D mesh, merged polygons, a mesh with shared and ghost
-  elements) with derived sides, every graph and three committed fields to the other memory
-  space and back, and compares the return exactly: counts, segment tables, gids, topology,
-  connectivity, coordinates, graphs with their codes, fields, epoch. Kernels in the mirror's
-  own execution space checksum what was copied, and a lean mirror rebuilt there matches the
-  host. The mesh-domain and static-lifetime suites run typed over the host and the device
-  memory space. The smoke test asserts the device is the default execution space on a device
-  build instead of skipping. On a host build the device space is the host and the cases run
-  twice.
 - `SOMA_FETCH_GTEST=ON` downloads GoogleTest. Without it, a missing GoogleTest is a clear
   configure error.
 - Smoke tests for Kokkos initialization, a parallel reduction on the default execution space,
@@ -1043,37 +1097,7 @@ SOMA never links VTK; it writes and reads legacy VTK files itself.
   against the host.
 - With `SOMA_ENABLE_MOAB_REFERENCE=ON`, the tables are compared position by position with
   `moab::CN`, and the polygon behavior of MOAB is pinned.
-- A policy test fails if `SOMA_ENABLE_MPI` is tested outside the Comm seam. The script sets
-  its policy version, which `IN_LIST` needs under CMake 3.28 in script mode.
-- The suite builds and runs with nvcc (Kokkos 5.2 as the CMake CUDA language): the replaced
-  `operator new` of the exception-safety and move tests is host-only; the device-struct check
-  demands trivial copyability only where the Kokkos build's own unmanaged View has it (nvcc
-  gets a user-provided View copy constructor from Kokkos) and trivial destructibility
-  everywhere; the layout closed-form table is a constexpr function; the write-path assertion
-  follows whether the host can reach the default memory space; the VTK extremes test uses
-  2^24 itself rather than the tie literal 16777217.0f, which nvcc rounds to 16777218.
-- The distributed-mesh, FEM and AMR suites that came after it build and run with nvcc on a
-  device too. Two tests compared device results with the host's bit for bit, which holds only
-  where the compiler does not contract `a * b + c` into an fma (nvcc does by default): the
-  AMR VTK test's value function now has exact products, and
-  `FemSpace.DefaultMemorySpaceAssemblesTheHostMatrix` stays bitwise on a host default space and
-  bounds the difference by 8 epsilon of the largest entry on a device (1.25 epsilon measured
-  on a GTX 1050 Ti with nvcc 12.5, at 1 to 4 ranks). In a `SOMA_REPRODUCIBLE=ON` build it is
-  bitwise on the device too (the same card, 1 to 4 ranks). Source spellings nvcc 12.5 rejects
-  are gone: a namespace-scope constant named `all` (the FEM and FV tests), a string-literal
-  default for a `const std::string&` parameter (`ProgOptions`), and braced range-for lists
-  whose later elements are bare braces.
-- `Fv.DefaultMemorySpaceStepsAsTheHost`, `Cg.DefaultMemorySpaceSolvesAsTheHost` and
-  `Laplacian.DefaultMemorySpaceSweepsAsTheHost` run the steps, the solve and the sweeps in the
-  default execution space's memory against the host's. Smoothing is bit for bit in any build
-  (a sweep adds and divides). Steps and reproducible solves are bit for bit on a host default
-  space and in a `SOMA_REPRODUCIBLE=ON` build; on a device otherwise they are bounded: values
-  within 256 epsilon after 30 steps (half an epsilon measured), as many CG iterations give or
-  take one and values within 1e-9 at a relative tolerance of 1e-12 (the same count and 2e-16
-  measured), on a GTX 1050 Ti with nvcc 12.5 at 1 to 4 ranks.
-- The exception-safety test exports its symbols (`ENABLE_EXPORTS`), so the backtrace rule
-  that skips Kokkos's own deallocation sees Kokkos frames with a statically linked Kokkos on
-  glibc too (they were invisible to `backtrace_symbols`, and the injected failure aborted).
+- A policy test fails if `SOMA_ENABLE_MPI` is tested outside the Comm seam.
 - `soma::testing::box_mesh` builds structured hex, quad and triangle boxes with closed-form
   counts, gids, coordinates and orientation, so tests do not depend on a file or a mesher.
   A length whose product with its cell count is not finite is rejected, naming the axis.
@@ -1223,26 +1247,6 @@ SOMA never links VTK; it writes and reads legacy VTK files itself.
   tets, against MOAB's `NestedRefine` of the hexes at one rank, and `refine_marked` of half the
   cells: hexes with hanging vertices and conforming, tets bisected. `bench/run_parallel.sh` runs it
   over rank counts and sizes into JSON files; its header lists what a run at scale needs.
-- `bench/bench_backends` times SOMA against itself on every execution space of the build
-  (Serial, the host parallel backend at the process's thread count, the device) on generated
-  boxes in curve order: lean mirror in, derivation, vertex-to-element, both bridges, an
-  element traversal kernel, a vertex walk kernel, and the copy of everything back to the host.
-  The copies are attributed to a memory space, the rest to an execution space. Every workflow
-  checksums its result where it ran, in fixed-point integers, and the spaces must agree or the
-  run exits 2. It needs neither MOAB nor a file and builds with `SOMA_ENABLE_BENCHMARKS=ON`
-  (the MOAB comparisons still need `SOMA_ENABLE_MOAB_REFERENCE`); with tests on, a tiny run
-  is a ctest. `bench/run_backends.sh` sweeps the thread count.
-- Every benchmark row now records the execution space, the git commit of the build, and the
-  host and device backends (`space`, `git`, `host_backend`, `device_backend`).
-  `bench/compare_bench.py` diffs two JSON-lines runs, flags changes inside the measurement
-  spread, and keeps rows present on one side only; `bench/results/` holds committed baselines.
-  The MOAB comparisons (`bench_h5m_read`, `bench_h5m_write`, `bench_edit`, `bench_parallel`,
-  `bench_transport`) record `moab` as the space of MOAB's rows and the host execution space
-  for SOMA's.
-- `bench/scaling_table.py` summarizes one run: per workflow and mesh, the Serial time, the host
-  backend's speedup and parallel efficiency at every thread count, the device time and its
-  speedup over Serial and over the fastest host row; then ns per op against the problem size
-  for every workflow and space, so a cost per op that grows with size shows.
 
 ### Documentation
 
@@ -1320,14 +1324,7 @@ SOMA never links VTK; it writes and reads legacy VTK files itself.
 - `SOMA_INSTALL` defaults to ON only when SOMA is the top-level project.
 - An out-of-tree packaging test installs to a clean prefix, builds a consumer, and runs it (at
   two ranks for MPI builds). It also works with multi-config generators through `ctest -C`.
-  The `OMPI_CXX`, `OMPI_CC`, `MPICH_CXX`, `MPICH_CC` and `CUDAHOSTCXX` values of the configure
-  environment travel with the packaging tests that build a consumer (`find_package`,
-  `example_app`, `c_fortran`), so each consumer sees the same host compiler behind an MPI
-  wrapper as SOMA did (a shell whose `OMPI_CXX` is `nvcc_wrapper` failed the consumer
-  configure under a CUDA-language Kokkos while SOMA itself had built).
 - `examples/app/`, a standalone CMake project that finds an installed SOMA with
   `find_package(soma)`: it builds or reads a mesh, refines it, remaps a density conservatively,
   writes a SOMA file and reads it back. `packaging.example_app` installs SOMA, builds it and runs
   it at one and two ranks.
-- With `SOMA_ENABLE_MOAB_REFERENCE=ON`, the HDF5 config whose targets MOAB links by name is
-  loaded from the `HDF5_DIR` MOAB records when MOAB's own hard-coded path misses.

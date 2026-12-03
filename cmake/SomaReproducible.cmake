@@ -9,7 +9,9 @@
 # multiply-add) and, for a few, a default that reorders arithmetic:
 #
 #   g++, clang++                 contract where the target has an fma
-#   icpx                         -fp-model=fast by default: reorders too
+#   icpx (host and SYCL device)  contracts; its default -fp-model=fast also
+#                                reorders, which the library always replaces
+#                                by -fp-model=precise (IEEE semantics)
 #   nvc++                        contracts, and relaxes at -fast
 #   nvcc, clang and hipcc        always contract device code
 #     compiling CUDA or HIP
@@ -110,8 +112,10 @@ macro(soma_reproducible_setup)
       string(APPEND SOMA_REPRODUCIBLE_SUMMARY " [HIP ${SOMA_REPRODUCIBLE_HIP_FLAGS}]")
     endif()
     if(SOMA_KOKKOS_GPU_BACKEND STREQUAL "SYCL")
-      message(WARNING "SOMA_REPRODUCIBLE=ON with a SYCL Kokkos: the flags reach the host code; whether a device "
-        "kernel, compiled again by the device's runtime, rounds as the host does has not been verified")
+      # icpx compiles the SYCL device code of each source with the same flags.
+      # With -fp-model=precise -ffp-contract=off the test suite agreed between
+      # the host and a PVC GPU (Aurora, icpx with Kokkos 5.1.1).
+      message(STATUS "SOMA_REPRODUCIBLE=ON with a SYCL Kokkos: the C++ flags also apply to the SYCL device code")
     endif()
     set(SOMA_REPRODUCIBLE_BUILD 1)
   endif()

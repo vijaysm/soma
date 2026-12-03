@@ -41,7 +41,9 @@ function(soma_mpi_test test np)
 endfunction()
 
 # SOMA_TEST_GPUS: a count, or AUTO for the GPUs the vendor's tool lists on
-# this node (one, said aloud, when it cannot tell).
+# this node (one, said aloud, when it cannot tell): nvidia-smi for CUDA,
+# sycl-ls for SYCL (the GPUs of one backend, Level Zero first, as Kokkos sees
+# them: tiles when ZE_FLAT_DEVICE_HIERARCHY is FLAT), rocm-smi for HIP.
 function(soma_test_gpus out)
   set(_n "${SOMA_TEST_GPUS}")
   if(_n MATCHES "^[1-9][0-9]*$")
@@ -62,6 +64,36 @@ function(soma_test_gpus out)
       if(_status EQUAL 0 AND NOT _listed STREQUAL "")
         string(REGEX MATCHALL "[^\n]+" _lines "${_listed}")
         list(LENGTH _lines _n)
+      endif()
+    endif()
+  elseif(SOMA_KOKKOS_GPU_BACKEND STREQUAL "SYCL")
+    find_program(SOMA_SYCL_LS sycl-ls)
+    mark_as_advanced(SOMA_SYCL_LS)
+    if(SOMA_SYCL_LS)
+      execute_process(COMMAND ${SOMA_SYCL_LS}
+        OUTPUT_VARIABLE _listed RESULT_VARIABLE _status ERROR_QUIET OUTPUT_STRIP_TRAILING_WHITESPACE)
+      if(_status EQUAL 0)
+        # One line per device, "[<backend>:gpu][<backend>:<index>] ...": a GPU
+        # appears once for each backend that reaches it, so count one backend.
+        foreach(_backend level_zero opencl cuda hip)
+          string(REGEX MATCHALL "\\[${_backend}:gpu\\]" _hits "${_listed}")
+          list(LENGTH _hits _n)
+          if(_n GREATER 0)
+            break()
+          endif()
+        endforeach()
+      endif()
+    endif()
+  elseif(SOMA_KOKKOS_GPU_BACKEND STREQUAL "HIP")
+    find_program(SOMA_ROCM_SMI rocm-smi)
+    mark_as_advanced(SOMA_ROCM_SMI)
+    if(SOMA_ROCM_SMI)
+      execute_process(COMMAND ${SOMA_ROCM_SMI} --showid
+        OUTPUT_VARIABLE _listed RESULT_VARIABLE _status ERROR_QUIET OUTPUT_STRIP_TRAILING_WHITESPACE)
+      if(_status EQUAL 0)
+        string(REGEX MATCHALL "GPU\\[[0-9]+\\]" _hits "${_listed}")
+        list(REMOVE_DUPLICATES _hits)
+        list(LENGTH _hits _n)
       endif()
     endif()
   endif()
