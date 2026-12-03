@@ -282,7 +282,7 @@ class FvSpace {
   View1<const Real, MemSpace> volume() const { return volume_; }
 
   /// A vector of zeros, one entry per cell here.
-  View1<Real, MemSpace> vector(const char* label = "soma::FvSpace::vector") const {
+  View1<Real, MemSpace> vector(const std::string& label = "soma::FvSpace::vector") const {
     return View1<Real, MemSpace>(label, static_cast<std::size_t>(cols_));
   }
 

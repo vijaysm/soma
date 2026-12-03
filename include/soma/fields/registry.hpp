@@ -74,6 +74,15 @@ namespace soma {
 
 namespace detail {
 
+/// The key of a field family; outside FieldRegistry so registries in different memory spaces share it.
+struct FamilyKey {
+  std::string name;
+  DataType type = DataType::f64;
+  int ncomp = 1;  ///< 0: variable length
+  bool handle = false;
+  Layout layout{};
+};
+
 template <class T, class MemSpace>
 struct RowScatter {
   View2<T, MemSpace> data;
@@ -799,13 +808,7 @@ class FieldRegistry {
     std::size_t pending_count = 0;
   };
 
-  struct FamilyKey {
-    std::string name;
-    DataType type = DataType::f64;
-    int ncomp = 1;  ///< 0: variable length
-    bool handle = false;
-    Layout layout{};
-  };
+  using FamilyKey = detail::FamilyKey;
 
   struct Family {
     explicit Family(FamilyKey k) : key(std::move(k)) {}

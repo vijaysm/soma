@@ -14,6 +14,7 @@
 #                     in a second consumer configure that must still use the
 #                     Kokkos in the SOMA prefix (skipped if it does not exist)
 #   ENABLE_MPI MPI_HOME MPIEXEC
+#   LIBDIR            the install library directory (default lib)
 
 foreach(var SOMA_BINARY_DIR SOMA_SOURCE_DIR SCRATCH_DIR GENERATOR KOKKOS_SOURCE)
   if(NOT ${var})
@@ -21,6 +22,10 @@ foreach(var SOMA_BINARY_DIR SOMA_SOURCE_DIR SCRATCH_DIR GENERATOR KOKKOS_SOURCE)
   endif()
 endforeach()
 
+set(libdir lib)
+if(LIBDIR)
+  set(libdir "${LIBDIR}")
+endif()
 string(REPLACE "|" ";" consumer_prefix_path "${PREFIX_PATH}")
 set(prefix "${SCRATCH_DIR}/prefix")
 set(consumer_build "${SCRATCH_DIR}/consumer")
@@ -44,9 +49,9 @@ run_step("install" ${install_cmd})
 
 set(expected
   include/soma/config.hpp
-  lib/cmake/soma/somaConfig.cmake
-  lib/cmake/soma/somaConfigVersion.cmake
-  lib/cmake/soma/somaTargets.cmake)
+  ${libdir}/cmake/soma/somaConfig.cmake
+  ${libdir}/cmake/soma/somaConfigVersion.cmake
+  ${libdir}/cmake/soma/somaTargets.cmake)
 file(GLOB_RECURSE headers RELATIVE "${SOMA_SOURCE_DIR}/include"
   "${SOMA_SOURCE_DIR}/include/soma/*.hpp")
 foreach(h IN LISTS headers)
@@ -57,15 +62,15 @@ foreach(h IN LISTS headers)
   list(APPEND expected "include/${h}")
 endforeach()
 if(KOKKOS_SOURCE STREQUAL "fetched")
-  list(APPEND expected lib/cmake/Kokkos/KokkosConfig.cmake
-    lib/cmake/Kokkos/KokkosTargets.cmake include/kokkos/Kokkos_Core.hpp)
+  list(APPEND expected ${libdir}/cmake/Kokkos/KokkosConfig.cmake
+    ${libdir}/cmake/Kokkos/KokkosTargets.cmake include/kokkos/Kokkos_Core.hpp)
 endif()
 foreach(f IN LISTS expected)
   if(NOT EXISTS "${prefix}/${f}")
     message(FATAL_ERROR "packaging test: ${f} was not installed")
   endif()
 endforeach()
-file(GLOB libs "${prefix}/lib/libsoma.*")
+file(GLOB libs "${prefix}/${libdir}/libsoma.*")
 if(NOT libs)
   message(FATAL_ERROR "packaging test: libsoma was not installed")
 endif()

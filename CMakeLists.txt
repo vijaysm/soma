@@ -74,6 +74,20 @@ if(SOMA_ENABLE_KOKKOSKERNELS)
       "was built with")
   endif()
   find_package(KokkosKernels REQUIRED)
+  # A SYCL KokkosKernels calls oneMKL's SYCL BLAS and sparse routines, but the
+  # Kokkos::MKL target it exports lists only the host MKL libraries. The
+  # installed somaConfig.cmake adds them again for consumers.
+  set(SOMA_MKL_SYCL_LIBRARIES "")
+  if(SOMA_KOKKOS_GPU_BACKEND STREQUAL "SYCL" AND TARGET Kokkos::MKL)
+    get_target_property(_soma_mkl_inc Kokkos::MKL INTERFACE_INCLUDE_DIRECTORIES)
+    list(GET _soma_mkl_inc 0 _soma_mkl_inc)
+    foreach(_soma_mkl_lib IN ITEMS mkl_sycl_blas mkl_sycl_sparse)
+      find_library(SOMA_${_soma_mkl_lib}_LIBRARY NAMES ${_soma_mkl_lib}
+        HINTS "${_soma_mkl_inc}/../lib" "$ENV{MKLROOT}/lib" REQUIRED)
+      list(APPEND SOMA_MKL_SYCL_LIBRARIES "${SOMA_${_soma_mkl_lib}_LIBRARY}")
+    endforeach()
+    set_property(TARGET Kokkos::MKL APPEND PROPERTY INTERFACE_LINK_LIBRARIES "${SOMA_MKL_SYCL_LIBRARIES}")
+  endif()
 endif()
 if(SOMA_ENABLE_ARBORX)
   # ArborX finds the Kokkos it was built with when no Kokkos is found yet,
@@ -146,6 +160,14 @@ if(SOMA_ENABLE_PYTHON)
   set_target_properties(soma PROPERTIES POSITION_INDEPENDENT_CODE ON)
 endif()
 target_compile_features(soma PUBLIC cxx_std_20)
+# Intel compilers default to -fp-model=fast (no NaNs, subnormals flushed);
+# SOMA's IEEE checks and bit-for-bit results need the precise model the others use.
+# Without contraction too, a SYCL kernel rounds as the host does (the device
+# code generator fuses multiply-adds that baseline x86-64 cannot).
+target_compile_options(soma PUBLIC
+  "$<$<COMPILE_LANG_AND_ID:CXX,IntelLLVM>:-fp-model=precise;-ffp-contract=off>"
+  "$<$<COMPILE_LANG_AND_ID:C,IntelLLVM>:-fp-model=precise>"
+  "$<$<COMPILE_LANG_AND_ID:Fortran,Intel,IntelLLVM>:-fp-model=precise>")
 target_include_directories(soma PUBLIC
   $<BUILD_INTERFACE:${PROJECT_SOURCE_DIR}/include>
   $<BUILD_INTERFACE:${PROJECT_BINARY_DIR}/generated>

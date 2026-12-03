@@ -136,7 +136,7 @@ Options parse(int argc, char** argv) {
 }
 
 // A copy of a state view.
-swe::Values copy(const swe::ConstValues& v, const char* label) {
+swe::Values copy(const swe::ConstValues& v, const std::string& label) {
   swe::Values out(label, v.extent(0), v.extent(1));
   Kokkos::deep_copy(out, v);
   return out;

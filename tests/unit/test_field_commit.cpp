@@ -68,8 +68,9 @@ namespace soma_test {
 using soma::detail::RowWritePath;
 static_assert(soma::detail::write_row_path<Kokkos::HostSpace>() == RowWritePath::direct);
 static_assert(soma::detail::write_row_path<ManagedLikeSpace>() == RowWritePath::fenced_direct);
-static_assert(soma::detail::write_row_path<Kokkos::DefaultExecutionSpace::memory_space>() !=
-              RowWritePath::staged);
+using DefaultMem = Kokkos::DefaultExecutionSpace::memory_space;
+static_assert((soma::detail::write_row_path<DefaultMem>() == RowWritePath::staged) ==
+              !Kokkos::SpaceAccessibility<Kokkos::HostSpace, DefaultMem>::accessible);
 
 }  // namespace soma_test
 

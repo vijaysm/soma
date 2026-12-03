@@ -21,6 +21,7 @@ target_link_libraries(regional_refine PRIVATE soma soma_warnings)
 add_library(pipeline_arith OBJECT pipeline_arith.cpp)
 target_link_libraries(pipeline_arith PRIVATE soma_warnings)
 target_compile_options(pipeline_arith PRIVATE
+  "$<$<CXX_COMPILER_ID:IntelLLVM>:-fp-model=precise>"
   "$<$<CXX_COMPILER_ID:Clang,AppleClang,GNU,IntelLLVM>:-ffp-contract=off>"
   "$<$<CXX_COMPILER_ID:Intel>:-fp-model=precise;-no-fma>"
   "$<$<CXX_COMPILER_ID:NVHPC,PGI>:-Mnofma>")

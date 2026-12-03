@@ -34,8 +34,12 @@ inline constexpr bool views_are_trivially_copyable = all_trivially_copyable<
     soma::FamilyDimView<M>, soma::FamilyView<M>, soma::NodeTableView<M>,
     typename soma::NodeTables<M>::Permutation, soma::UView1<soma::LO, M>>;
 
+// The legacy View has a non-trivial copy even when unmanaged; Kokkos copies
+// such functors to the device itself.
+#ifndef KOKKOS_ENABLE_IMPL_VIEW_LEGACY
 static_assert(views_are_trivially_copyable<Kokkos::HostSpace>);
 static_assert(views_are_trivially_copyable<Kokkos::DefaultExecutionSpace::memory_space>);
+#endif
 
 static_assert(all_trivially_copyable<soma::RowRange, soma::FamilyHit, soma::detail::MemberRec,
                                      soma::Fingerprint, soma::Interval, soma::Layout,
