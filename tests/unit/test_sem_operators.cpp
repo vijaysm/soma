@@ -13,6 +13,7 @@
 #include <map>
 #include <numbers>
 #include <tuple>
+#include <string>
 #include <vector>
 
 #include <gtest/gtest.h>
@@ -42,8 +43,8 @@ constexpr Real pi = std::numbers::pi;
 LO rows(const Space& s) { return s.num_elements() * s.points_per_element(); }
 LO owned_rows(const Space& s) { return s.owned_elements() * s.points_per_element(); }
 
-Values make(const Space& s, int components, const char* label = "v") {
-  return Values(std::string(label), static_cast<std::size_t>(rows(s)), static_cast<std::size_t>(components));
+Values make(const Space& s, int components, const std::string& label = "v") {
+  return Values(label, static_cast<std::size_t>(rows(s)), static_cast<std::size_t>(components));
 }
 
 // f(x, y, z) per point, one component per entry of f's result.

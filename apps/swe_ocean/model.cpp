@@ -183,7 +183,7 @@ struct OceanModel::State {
       : options(o), ocean(std::move(mesh)), boundary(soma::sem::make_boundary(comm, *ocean.mesh, *ocean.space)) {
     const Space& s = *ocean.space;
     const auto n = static_cast<std::size_t>(s.num_elements() * s.points_per_element());
-    const auto make = [n](const char* label, std::size_t c) { return Values(std::string(label), n, c); };
+    const auto make = [n](const std::string& label, std::size_t c) { return Values(label, n, c); };
     H = ocean.bathymetry.H;
     eta = make("ocean::eta", 1), u = make("ocean::u", 3), f = make("ocean::f", 1), tau = make("ocean::tau", 3);
     eta0 = make("ocean::eta0", 1), u0 = make("ocean::u0", 3), eta1 = make("ocean::eta1", 1);

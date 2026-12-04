@@ -160,7 +160,7 @@ struct SweModel::State {
   State(const soma::Comm& comm, const ModelOptions& o) : options(o), mesh(detail::cubed_sphere(comm, o.ne)) {
     space.emplace(comm, mesh, o.order, soma::sem::SemGeometry::sphere(radius));
     const auto n = static_cast<std::size_t>(space->num_elements() * space->points_per_element());
-    const auto make = [n](const char* label, std::size_t c) { return Values(std::string(label), n, c); };
+    const auto make = [n](const std::string& label, std::size_t c) { return Values(label, n, c); };
     h = make("swe::h", 1), hs = make("swe::hs", 1), u = make("swe::u", 3), f = make("swe::f", 1);
     h0 = make("swe::h0", 1), u0 = make("swe::u0", 3), h1 = make("swe::h1", 1), u1 = make("swe::u1", 3);
     dh = make("swe::dh", 1), du = make("swe::du", 3), zeta = make("swe::zeta", 1), phi = make("swe::phi", 1);

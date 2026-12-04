@@ -282,8 +282,8 @@ class FvSpace {
   View1<const Real, MemSpace> volume() const { return volume_; }
 
   /// A vector of zeros, one entry per cell here.
-  View1<Real, MemSpace> vector(const char* label = "soma::FvSpace::vector") const {
-    return View1<Real, MemSpace>(std::string(label), static_cast<std::size_t>(cols_));
+  View1<Real, MemSpace> vector(const std::string& label = "soma::FvSpace::vector") const {
+    return View1<Real, MemSpace>(label, static_cast<std::size_t>(cols_));
   }
 
   /// Per face, a(x_f) . A_f, from its left cell to its right; a(x, y, z)
