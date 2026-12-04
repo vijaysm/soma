@@ -404,6 +404,8 @@ class FvSpace {
     if (have != want) throw std::invalid_argument(std::string("FvSpace: ") + what);
   }
 
+  // Public for nvcc, which refuses an extended lambda in a private member.
+ public:
   /// One bounded stage, from `in` (ghosts current) to `out` (ghosts updated).
   void bounded_stage(const Comm& comm, const View1<const Real, MemSpace>& phi, const View1<const Real, MemSpace>& in,
                      const View1<Real, MemSpace>& out, Real dt, Real inflow) const {
@@ -537,6 +539,7 @@ class FvSpace {
     update(comm, out);
   }
 
+ private:
   FvScheme scheme_ = FvScheme::upwind;
   bool limit_on_ = true;
   bool relax_ = false;

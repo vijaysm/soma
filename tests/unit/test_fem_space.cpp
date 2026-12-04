@@ -883,19 +883,24 @@ TEST(FemSpace, HangingVerticesAreConstrained) {
   }
 }
 
+// prod sin(pi x_i)'s -lap in d dimensions. Not local to a test: nvcc refuses a
+// function-local type in an extended lambda's template arguments.
+namespace {
+struct Sines {
+  int d;
+  KOKKOS_INLINE_FUNCTION Real operator()(Real x, Real y, Real z) const {
+    const Real pi = 3.14159265358979323846;
+    return d * pi * pi * Kokkos::sin(pi * x) * Kokkos::sin(pi * y) * (d == 3 ? Kokkos::sin(pi * z) : 1);
+  }
+};
+}  // namespace
+
 // -lap u = f with u = prod sin(pi x_i) and u = 0 on the boundary, on boxes
 // refined where x < 0.4: the largest error at a vertex falls at second order,
 // as on uniform meshes. Vertices between coarse and fine cells are not taken
 // for boundary (a linear solution would not show it).
 TEST(FemSpace, ConvergesWithHangingVertices) {
   const Comm c = Comm::world();
-  struct Sines {
-    int d;
-    KOKKOS_INLINE_FUNCTION Real operator()(Real x, Real y, Real z) const {
-      const Real pi = 3.14159265358979323846;
-      return d * pi * pi * Kokkos::sin(pi * x) * Kokkos::sin(pi * y) * (d == 3 ? Kokkos::sin(pi * z) : 1);
-    }
-  };
   for (const Topology t : {Topology::tri, Topology::quad, Topology::tet, Topology::hex}) {
     SCOPED_TRACE(soma::name(t));
     const int d = solid(t) ? 3 : 2;
@@ -976,18 +981,12 @@ TEST(FemSpace, HexesAgainstTetsAreCompositeElements) {
 // against tets: the largest error at a vertex falls at second order.
 TEST(FemSpace, ConvergesOnHexesAgainstTets) {
   const Comm c = Comm::world();
-  struct Sines {
-    KOKKOS_INLINE_FUNCTION Real operator()(Real x, Real y, Real z) const {
-      const Real pi = 3.14159265358979323846;
-      return 3 * pi * pi * Kokkos::sin(pi * x) * Kokkos::sin(pi * y) * Kokkos::sin(pi * z);
-    }
-  };
   std::vector<Real> errors;
   for (const int n : {6, 12, 24}) {
     const soma::HostMesh mesh = fem_test::hexes_against_tets(c, n);
     const Space space(c, mesh);
     Matrix a = space.laplacian(c);
-    Vector b = space.load(c, Sines{});
+    Vector b = space.load(c, Sines{3});
     Vector zero = space.vector();
     soma::apply_dirichlet(a, b, space.boundary(), soma::View1<const Real, Kokkos::HostSpace>(zero));
     Vector x = space.vector();

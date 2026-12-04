@@ -182,5 +182,6 @@ and check their printed results; see [examples](../getting-started/examples.md).
 
 SOMA's CMake has no sanitizer or coverage option; flags for those can be passed through the
 usual `CMAKE_CXX_FLAGS`. `-Wall -Wextra` are applied to SOMA's own targets for the compilers that
-accept them. `test_fem_elements` is compiled with `-ffp-contract=on` under Clang and GCC, since
-its bit-for-bit comparisons hold only where expressions are contracted alike.
+accept them. `test_fem_elements`, `test_halo_exchange` and `test_sample` are compiled with
+`-ffp-contract=on` under Clang and GCC, since their bit-for-bit comparisons hold only where
+expressions are contracted alike.

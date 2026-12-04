@@ -424,6 +424,8 @@ class SemSpace {
     return workspace_;
   }
 
+  // Public for nvcc, which refuses an extended lambda in a private member.
+ public:
   /// Ghost elements take their owners' values.
   void refresh_ghosts(const Comm& comm, const View2<Real, MemSpace>& values,
                       const View2<Real, MemSpace>& block) const {
@@ -446,6 +448,7 @@ class SemSpace {
     typename MemSpace::execution_space{}.fence();
   }
 
+ private:
   /// Owners sum m u over each shared vertex and edge, copies and ghosts take
   /// the owners' sums, and every element's shared points take sum / mass
   /// (the sums themselves when mass is empty).

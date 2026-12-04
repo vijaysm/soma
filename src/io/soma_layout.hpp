@@ -237,7 +237,7 @@ inline void read_raw(hid_t file, std::vector<Piece> pieces) {
   // A failed view still joins the read, reading nothing; the view HDF5
   // expects is restored after.
   const bool viewed = MPI_File_set_view(fh, 0, MPI_BYTE, file_view, "native", MPI_INFO_NULL) == MPI_SUCCESS;
-  MPI_Status status;
+  MPI_Status status{};
   const bool read = MPI_File_read_at_all(fh, 0, n > 0 ? MPI_BOTTOM : nullptr, viewed && n > 0 ? 1 : 0, memory,
                                          &status) == MPI_SUCCESS;
   const bool reset = MPI_File_set_view(fh, 0, MPI_BYTE, MPI_BYTE, "native", MPI_INFO_NULL) == MPI_SUCCESS;
@@ -248,7 +248,10 @@ inline void read_raw(hid_t file, std::vector<Piece> pieces) {
     MPI_Type_free(&memory);
   }
   if (!viewed || !read || !reset) throw h5::Error("HDF5 could not read the datasets' rows with MPI-IO");
-  if (static_cast<std::uint64_t>(got) != total) throw std::runtime_error("the file is shorter than its datasets");
+  // A rank with no pieces: some MPI-IOs leave the status of an empty read unset.
+  if (total != 0 && static_cast<std::uint64_t>(got) != total) {
+    throw std::runtime_error("the file is shorter than its datasets");
+  }
 #else
   (void)file;
   (void)pieces;

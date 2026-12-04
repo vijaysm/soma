@@ -38,6 +38,95 @@
 
 namespace soma {
 
+namespace detail {
+
+// The kernels' helpers are named functions and templates: nvcc refuses generic
+// extended lambdas, and extended lambdas in constructors and private members.
+
+/// The grid, by value, for kernels.
+struct BinGrid {
+  Real origin[3], width[3];
+  int n[3];
+  /// The bin along axis a holding coordinate x, clamped to the grid.
+  KOKKOS_INLINE_FUNCTION int bin(int a, Real x) const {
+    const Real f = Kokkos::floor((x - origin[a]) / width[a]);
+    if (!(f >= 0)) return 0;  // below, or NaN
+    return f >= n[a] - 1 ? n[a] - 1 : static_cast<int>(f);
+  }
+};
+
+/// Calls f(bin) for every bin box x covers.
+template <class Boxes, class F>
+KOKKOS_INLINE_FUNCTION void for_covered_bins(const BinGrid& g, const Boxes& boxes, const LO x, const F& f) {
+  int from[3], to[3];
+  for (int a = 0; a < 3; ++a) {
+    from[a] = g.bin(a, boxes(x, a));
+    to[a] = g.bin(a, boxes(x, a + 3));
+  }
+  for (int k = from[2]; k <= to[2]; ++k) {
+    for (int j = from[1]; j <= to[1]; ++j) {
+      for (int i = from[0]; i <= to[0]; ++i) f((static_cast<Offset>(k) * g.n[1] + j) * g.n[0] + i);
+    }
+  }
+}
+
+/// What a query kernel reads.
+template <class MemSpace>
+struct BinSearch {
+  using Boxes = Kokkos::View<const Real**, Kokkos::LayoutLeft, MemSpace>;
+
+  BinGrid g;
+  Boxes boxes, queries;
+  View1<Offset, MemSpace> bin_offsets;
+  View1<LO, MemSpace> bin_boxes;
+  Real tol;
+
+  /// Calls f(box) once per box query q meets.
+  template <class F>
+  KOKKOS_INLINE_FUNCTION void visit(const LO q, const F& f) const {
+    int from[3], to[3];
+    for (int a = 0; a < 3; ++a) {
+      from[a] = g.bin(a, queries(q, a) - tol);
+      to[a] = g.bin(a, queries(q, a + 3) + tol);
+    }
+    for (int i = from[0]; i <= to[0]; ++i) {
+      for (int j = from[1]; j <= to[1]; ++j) {
+        for (int k = from[2]; k <= to[2]; ++k) {
+          const int at[3] = {i, j, k};
+          const Offset b = (static_cast<Offset>(k) * g.n[1] + j) * g.n[0] + i;
+          for (Offset t = bin_offsets(b); t < bin_offsets(b + 1); ++t) {
+            const LO x = bin_boxes(t);
+            bool meets = true, here = true;
+            for (int a = 0; a < 3 && meets; ++a) {
+              meets = queries(q, a) <= boxes(x, a + 3) + tol && boxes(x, a) <= queries(q, a + 3) + tol;
+              // The overlap's low corner, as both boxes' bin ranges hold it.
+              const Real corner = Kokkos::max(queries(q, a) - tol, boxes(x, a));
+              here = here && g.bin(a, corner) == at[a];
+            }
+            if (meets && here) f(x);
+          }
+        }
+      }
+    }
+  }
+};
+
+template <class Exec, class Boxes>
+void grid_span(const Boxes& boxes, LO n, int a, Real& l, Real& h, Real& e, LO& b) {
+  Kokkos::parallel_reduce(
+      "soma::GridIndex::span", Kokkos::RangePolicy<Exec, Kokkos::IndexType<LO>>(0, n),
+      KOKKOS_LAMBDA(const LO i, Real& ml, Real& mh, Real& se, LO& sb) {
+        const Real p = boxes(i, a), q = boxes(i, a + 3);
+        if (!(p <= q) || !Kokkos::isfinite(p) || !Kokkos::isfinite(q)) ++sb;
+        ml = Kokkos::min(ml, p);
+        mh = Kokkos::max(mh, q);
+        se += q - p;
+      },
+      Kokkos::Min<Real>(l), Kokkos::Max<Real>(h), Kokkos::Sum<Real>(e), Kokkos::Sum<LO>(b));
+}
+
+}  // namespace detail
+
 template <class MemSpace>
 class GridIndex {
  public:
@@ -63,16 +152,7 @@ class GridIndex {
     for (int a = 0; a < 3; ++a) {
       Real l = Kokkos::Experimental::infinity_v<Real>, h = -Kokkos::Experimental::infinity_v<Real>, e = 0;
       LO b = 0;
-      Kokkos::parallel_reduce(
-          "soma::GridIndex::span", Kokkos::RangePolicy<Exec, Kokkos::IndexType<LO>>(0, n),
-          KOKKOS_LAMBDA(const LO i, Real& ml, Real& mh, Real& se, LO& sb) {
-            const Real p = boxes(i, a), q = boxes(i, a + 3);
-            if (!(p <= q) || !Kokkos::isfinite(p) || !Kokkos::isfinite(q)) ++sb;
-            ml = Kokkos::min(ml, p);
-            mh = Kokkos::max(mh, q);
-            se += q - p;
-          },
-          Kokkos::Min<Real>(l), Kokkos::Max<Real>(h), Kokkos::Sum<Real>(e), Kokkos::Sum<LO>(b));
+      detail::grid_span<Exec>(boxes, n, a, l, h, e, b);
       lo[static_cast<std::size_t>(a)] = l;
       hi[static_cast<std::size_t>(a)] = h;
       extent[static_cast<std::size_t>(a)] = n > 0 ? e / static_cast<Real>(n) : 0;
@@ -117,42 +197,11 @@ class GridIndex {
     Pairs out;
     out.offsets = View1<Offset, MemSpace>("soma::GridIndex::offsets", static_cast<std::size_t>(m) + 1);
     const auto offsets = out.offsets;
-    const Grid g = grid();
-    const auto boxes = boxes_;
-    const auto bin_offsets = bin_offsets_;
-    const auto bin_boxes = bin_boxes_;
-    const Real tol = tolerance_;
-    // For query q, calls f(box) once per box it meets.
-    const auto visit = [=] KOKKOS_FUNCTION(const LO q, auto&& f) {
-      int from[3], to[3];
-      for (int a = 0; a < 3; ++a) {
-        from[a] = g.bin(a, queries(q, a) - tol);
-        to[a] = g.bin(a, queries(q, a + 3) + tol);
-      }
-      for (int i = from[0]; i <= to[0]; ++i) {
-        for (int j = from[1]; j <= to[1]; ++j) {
-          for (int k = from[2]; k <= to[2]; ++k) {
-            const int at[3] = {i, j, k};
-            const Offset b = (static_cast<Offset>(k) * g.n[1] + j) * g.n[0] + i;
-            for (Offset t = bin_offsets(b); t < bin_offsets(b + 1); ++t) {
-              const LO x = bin_boxes(t);
-              bool meets = true, here = true;
-              for (int a = 0; a < 3 && meets; ++a) {
-                meets = queries(q, a) <= boxes(x, a + 3) + tol && boxes(x, a) <= queries(q, a + 3) + tol;
-                // The overlap's low corner, as both boxes' bin ranges hold it.
-                const Real corner = Kokkos::max(queries(q, a) - tol, boxes(x, a));
-                here = here && g.bin(a, corner) == at[a];
-              }
-              if (meets && here) f(x);
-            }
-          }
-        }
-      }
-    };
+    detail::BinSearch<MemSpace> search{grid(), boxes_, queries, bin_offsets_, bin_boxes_, tolerance_};
     Kokkos::parallel_for(
         "soma::GridIndex::count", Kokkos::RangePolicy<Exec, Kokkos::IndexType<LO>>(0, m), KOKKOS_LAMBDA(const LO q) {
           Offset c = 0;
-          visit(q, [&](LO) { ++c; });
+          search.visit(q, [&](LO) { ++c; });
           offsets(q + 1) = c;
         });
     Offset pairs = 0;
@@ -172,7 +221,7 @@ class GridIndex {
         "soma::GridIndex::fill", Kokkos::RangePolicy<Exec, Kokkos::IndexType<LO>>(0, m), KOKKOS_LAMBDA(const LO q) {
           const Offset first = offsets(q);
           Offset at = first;
-          visit(q, [&](LO x) { found(at++) = x; });
+          search.visit(q, [&](LO x) { found(at++) = x; });
           // Ascending: insertion sort, the lists are short.
           for (Offset s = first + 1; s < at; ++s) {
             const LO v = found(s);
@@ -186,20 +235,8 @@ class GridIndex {
   }
 
  private:
-  /// The grid, by value, for kernels.
-  struct Grid {
-    Real origin[3], width[3];
-    int n[3];
-    /// The bin along axis a holding coordinate x, clamped to the grid.
-    KOKKOS_INLINE_FUNCTION int bin(int a, Real x) const {
-      const Real f = Kokkos::floor((x - origin[a]) / width[a]);
-      if (!(f >= 0)) return 0;  // below, or NaN
-      return f >= n[a] - 1 ? n[a] - 1 : static_cast<int>(f);
-    }
-  };
-
-  [[nodiscard]] Grid grid() const {
-    Grid g{};
+  [[nodiscard]] detail::BinGrid grid() const {
+    detail::BinGrid g{};
     for (std::size_t a = 0; a < 3; ++a) {
       g.origin[a] = origin_[a];
       g.width[a] = width_[a];
@@ -208,29 +245,21 @@ class GridIndex {
     return g;
   }
 
-  /// Each box into every bin it covers: count, scan, fill.
+  // Public for nvcc, which refuses an extended lambda in a private member.
+ public:
+  /// Each box into every bin it covers: count, scan, fill; the constructor's.
   void fill() {
-    const Grid g = grid();
+    const detail::BinGrid g = grid();
     const auto boxes = boxes_;
     const LO n = size();
     const Offset bins = static_cast<Offset>(count_[0]) * count_[1] * count_[2];
     bin_offsets_ = View1<Offset, MemSpace>("soma::GridIndex::bin_offsets", static_cast<std::size_t>(bins) + 1);
     const auto offsets = bin_offsets_;
-    const auto each = [=] KOKKOS_FUNCTION(const LO x, auto&& f) {
-      int from[3], to[3];
-      for (int a = 0; a < 3; ++a) {
-        from[a] = g.bin(a, boxes(x, a));
-        to[a] = g.bin(a, boxes(x, a + 3));
-      }
-      for (int k = from[2]; k <= to[2]; ++k) {
-        for (int j = from[1]; j <= to[1]; ++j) {
-          for (int i = from[0]; i <= to[0]; ++i) f((static_cast<Offset>(k) * g.n[1] + j) * g.n[0] + i);
-        }
-      }
-    };
     Kokkos::parallel_for(
         "soma::GridIndex::bin_count", Kokkos::RangePolicy<Exec, Kokkos::IndexType<LO>>(0, n),
-        KOKKOS_LAMBDA(const LO x) { each(x, [&](Offset b) { Kokkos::atomic_inc(&offsets(b + 1)); }); });
+        KOKKOS_LAMBDA(const LO x) {
+          detail::for_covered_bins(g, boxes, x, [&](Offset b) { Kokkos::atomic_inc(&offsets(b + 1)); });
+        });
     Offset total = 0;
     Kokkos::parallel_scan(
         "soma::GridIndex::bin_scan", Kokkos::RangePolicy<Exec, Kokkos::IndexType<Offset>>(0, bins),
@@ -247,11 +276,14 @@ class GridIndex {
     const auto entries = bin_boxes_;
     Kokkos::parallel_for(
         "soma::GridIndex::bin_fill", Kokkos::RangePolicy<Exec, Kokkos::IndexType<LO>>(0, n), KOKKOS_LAMBDA(const LO x) {
-          each(x, [&](Offset b) { entries(offsets(b) + Kokkos::atomic_fetch_inc(&cursor(b))) = x; });
+          detail::for_covered_bins(g, boxes, x, [&](Offset b) {
+            entries(offsets(b) + Kokkos::atomic_fetch_inc(&cursor(b))) = x;
+          });
         });
     Exec{}.fence();
   }
 
+ private:
   Boxes boxes_;
   Real tolerance_ = 0;
   std::array<Real, 3> origin_{}, width_{};

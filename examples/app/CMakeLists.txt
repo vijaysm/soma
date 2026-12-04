@@ -18,3 +18,5 @@ message(STATUS "soma_app: soma ${soma_VERSION} from ${soma_DIR} (MPI ${SOMA_ENAB
 
 add_executable(soma_app main.cpp)
 target_link_libraries(soma_app PRIVATE soma::soma)
+# Compiles the sources as CUDA or HIP where SOMA's Kokkos needs it.
+soma_target_kokkos_sources(soma_app)
