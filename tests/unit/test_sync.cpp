@@ -44,7 +44,7 @@ using Halo = soma::HaloExchange<Kokkos::HostSpace>;
 
 namespace {
 
-constexpr std::array<Topology, 4> all = {Topology::tri, Topology::quad, Topology::tet, Topology::hex};
+constexpr std::array<Topology, 4> every_topology = {Topology::tri, Topology::quad, Topology::tet, Topology::hex};
 
 // What a part holds, by gid: each entity's owner, whether it is a ghost, its
 // corners and (for shared ones) the other holders.
@@ -153,7 +153,7 @@ void refused(const Comm& c, const std::function<void()>& call, const char* what)
 // the edit was left (compressed or not) and whether the mesh had ghosts.
 TEST(Sync, RemovalsGiveThePartBuiltWithoutThem) {
   const Comm c = Comm::world();
-  for (const Topology t : all) {
+  for (const Topology t : every_topology) {
     for (const int deal : {0, 1}) {
       for (const int layers : {0, 1, 2}) {
         for (const double threshold : {0.0, 0.01}) {
