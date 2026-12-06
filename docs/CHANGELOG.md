@@ -237,6 +237,12 @@ Benchmarks:
   sweeps the thread count; `bench/compare_bench.py` diffs two runs against the measurement
   spread; `bench/scaling_table.py` summarizes one run; `bench/results/` holds baselines. Every
   benchmark row records the execution space, the git commit, and the host and device backends.
+- `bench/bench_solvers` times the solvers the same way, on generated hex boxes in the host
+  parallel backend and the device: `FemSpace` construction, Laplacian assembly gathered,
+  atomic and colored, the load, a fixed number of Jacobi CG iterations with plain and with
+  exact sums, `FvSpace` setup and upwind steps. The spaces must agree to a relative 1e-6, and
+  bit for bit for exact-sum CG and the FV steps in a `SOMA_REPRODUCIBLE=ON` build, or the run
+  exits 2. With tests on, a tiny run is a ctest; its JSON rows feed `compare_bench.py`.
 
 ## [0.1.0] - 2026-11-23
 

@@ -1,6 +1,6 @@
 # Benchmark baselines
 
-One JSON-lines file per recorded run of `bench_backends`, named
+One JSON-lines file per recorded run of `bench_backends` (or `bench_solvers`), named
 `<yyyy-mm-dd>-<machine>-<git>.jsonl`, where `<git>` is the commit the binary
 was built from (`git describe --always`; every row carries it as `"git"`).
 Only runs from a clean tree are committed: a `-dirty` tag means the numbers
@@ -10,6 +10,11 @@ Record a run (RelWithDebInfo or Release, the machine otherwise idle):
 
     MAX_THREADS=8 bench/run_backends.sh <build-dir> --repeats 5 \
         > bench/results/$(date +%F)-<machine>-$(git describe --always).jsonl
+
+`bench_solvers` takes the box sizes and runs once per process (its host rows
+use the process's threads):
+
+    build/bench/bench_solvers --json --repeats 5 64 128 > solvers.jsonl
 
 Compare the latest run against a baseline:
 

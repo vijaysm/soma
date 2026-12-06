@@ -1,8 +1,8 @@
 # SPDX-License-Identifier: BSD-3-Clause
 # Copyright (c) 2022-2026, Vijay Mahadevan.
 
-# bench_backends compares SOMA's execution spaces with each other and needs
-# nothing but Kokkos. The MOAB comparisons need SOMA_ENABLE_MOAB_REFERENCE.
+# bench_backends and bench_solvers compare SOMA's execution spaces with each
+# other and need nothing but Kokkos. The MOAB comparisons need SOMA_ENABLE_MOAB_REFERENCE.
 
 # Reconfigured when HEAD, its branch or the index changes, so the tag the
 # binaries carry follows the commit and the dirty state.
@@ -44,6 +44,7 @@ function(soma_add_bench name source)
 endfunction()
 
 soma_add_bench(bench_backends bench_backends.cpp)
+soma_add_bench(bench_solvers bench_solvers.cpp)
 
 if(SOMA_ENABLE_MOAB_REFERENCE)
   soma_add_bench(bench_adjacency bench_adjacency.cpp LIBS ${SOMA_MOAB_TARGET})
@@ -68,16 +69,19 @@ endif()
 if(SOMA_ENABLE_TESTS)
   # Keeps the benchmark compiling and its spaces agreeing in every verified
   # configuration; the sizes are too small to measure anything.
-  if(SOMA_ENABLE_MPI)
-    add_test(NAME bench.backends.smoke
-      COMMAND ${MPIEXEC_EXECUTABLE} ${MPIEXEC_NUMPROC_FLAG} 1 ${MPIEXEC_PREFLAGS}
-              $<TARGET_FILE:bench_backends> ${MPIEXEC_POSTFLAGS}
-              --hex 4 --quad 8 --tri 8 --repeats 1)
-  else()
-    add_test(NAME bench.backends.smoke
-      COMMAND bench_backends --hex 4 --quad 8 --tri 8 --repeats 1)
-  endif()
-  set_tests_properties(bench.backends.smoke PROPERTIES TIMEOUT 120)
+  function(soma_bench_smoke exe)
+    string(REPLACE "bench_" "" _short "${exe}")
+    if(SOMA_ENABLE_MPI)
+      add_test(NAME bench.${_short}.smoke
+        COMMAND ${MPIEXEC_EXECUTABLE} ${MPIEXEC_NUMPROC_FLAG} 1 ${MPIEXEC_PREFLAGS}
+                $<TARGET_FILE:${exe}> ${MPIEXEC_POSTFLAGS} ${ARGN})
+    else()
+      add_test(NAME bench.${_short}.smoke COMMAND ${exe} ${ARGN})
+    endif()
+    set_tests_properties(bench.${_short}.smoke PROPERTIES TIMEOUT 120)
+  endfunction()
+  soma_bench_smoke(bench_backends --hex 4 --quad 8 --tri 8 --repeats 1)
+  soma_bench_smoke(bench_solvers 4 --repeats 1 --iterations 10 --steps 2)
   find_package(Python3 COMPONENTS Interpreter QUIET)
   if(Python3_Interpreter_FOUND)
     add_test(NAME bench.compare.selftest
