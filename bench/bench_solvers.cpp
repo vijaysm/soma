@@ -174,8 +174,9 @@ void run_space(Runner& runner, const Comm& self, const HostMesh& host, const Set
     const View1<const Real, M> fluxes(phi);
     const Real dt = Real{0.5} * fv->max_dt(self, fluxes);
     auto c = fv->vector();
-    // A bump of tracer, set on the host so that every space starts alike.
-    const auto start = Kokkos::create_mirror_view(Kokkos::HostSpace{}, c);
+    // The tracer every repeat starts from, set on the host so that every space
+    // starts alike: a copy even where c is host memory, which the steps change.
+    const auto start = Kokkos::create_mirror(Kokkos::HostSpace{}, c);
     for (std::size_t e = 0; e < start.extent(0); ++e) start(e) = static_cast<Real>(e % 7) / 7;
     Result r("fv_step", space);
     r.exact = true;
