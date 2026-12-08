@@ -356,7 +356,7 @@ class SemSpace {
     const auto m = local_mass_;
     const ExactSums<1> local = reduce_exact<1, typename MemSpace::execution_space>(
         "soma::sem::SemSpace::integral", 0, owned_ * points_per_element(),
-        KOKKOS_LAMBDA(const LO r, ExactSums<1>& acc) { acc.add(0, m(r, 0) * values(r, component)); });
+        KOKKOS_LAMBDA(const LO r, const ExactAdder<1>& acc) { acc.add(0, m(r, 0) * values(r, component)); });
     return allreduce_exact(comm, local)[0];
   }
 

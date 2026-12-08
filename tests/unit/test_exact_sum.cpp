@@ -21,6 +21,7 @@
 #include "soma/parallel/exact_sum.hpp"
 
 using soma::Comm;
+using soma::ExactAdder;
 using soma::ExactSums;
 using soma::LO;
 using soma::Real;
@@ -52,10 +53,22 @@ Real sum_of(const std::vector<Real>& terms) {
 template <class Exec>
 ExactSums<2> sums_in(const Kokkos::View<const Real*, Kokkos::HostSpace>& x) {
   return soma::reduce_exact<2, Exec>("test::sums", 0, static_cast<LO>(x.extent(0)),
-                                     KOKKOS_LAMBDA(const LO i, ExactSums<2>& acc) {
+                                     KOKKOS_LAMBDA(const LO i, const ExactAdder<2>& acc) {
                                        acc.add(0, x(i));
                                        acc.add(1, x(i) * x(i));
                                      });
+}
+
+// Three sums over [first, last) of x in the execution space Exec: x, -x / 2
+// and every third x. Named, not in a test body: CUDA refuses device lambdas
+// in a private member function.
+template <class Exec>
+ExactSums<3> three_in(const Kokkos::View<const Real*, typename Exec::memory_space>& x, LO first, LO last) {
+  return soma::reduce_exact<3, Exec>("test::three", first, last, KOKKOS_LAMBDA(const LO i, const ExactAdder<3>& acc) {
+    acc.add(0, x(i));
+    acc.add(1, -x(i) / 2);
+    if (i % 3 == 0) acc.add(2, x(i));
+  });
 }
 
 }  // namespace
@@ -180,7 +193,7 @@ void two_terms(Real t, ExactSums<1>& out) {
 Real long_sum(LO n) {
   const auto s = soma::reduce_exact<1, Kokkos::DefaultHostExecutionSpace>(
       "test::long", 0, n,
-      KOKKOS_LAMBDA(const LO i, ExactSums<1>& acc) { acc.add(0, static_cast<Real>(i % 7) - 3.25); });
+      KOKKOS_LAMBDA(const LO i, const ExactAdder<1>& acc) { acc.add(0, static_cast<Real>(i % 7) - 3.25); });
   return s.value(0);
 }
 
@@ -230,4 +243,34 @@ TEST(ExactSum, LongRangesSumInPasses) {
   Real tail = 0;
   for (std::int64_t i = whole * 7; i < n; ++i) tail += static_cast<Real>(i % 7) - 3.25;
   EXPECT_EQ(long_sum(n), static_cast<Real>(whole) * -1.75 + tail);
+}
+
+// The default execution space sums to the same bits as the host, whatever
+// its kernel: three sums in one kernel, over many work groups, from an
+// offset, with terms across the whole range, cancelling pairs and
+// non-finite terms.
+TEST(ExactSum, DefaultSpaceMatchesTheHostBitForBit) {
+  using Dev = Kokkos::DefaultExecutionSpace;
+  using Host = Kokkos::DefaultHostExecutionSpace;
+  std::mt19937_64 rng(13);
+  const LO n = 300007;
+  Kokkos::View<Real*, Kokkos::HostSpace> x("x", static_cast<std::size_t>(n));
+  for (LO i = 0; i < n; ++i) x(i) = i % 5 == 4 ? -x(i - 1) : random_double(rng);
+  const auto dx = Kokkos::create_mirror_view_and_copy(Dev::memory_space{}, x);
+  for (const LO first : {LO{0}, LO{17}}) {
+    const ExactSums<3> host = three_in<Host>(x, first, n);
+    const ExactSums<3> dev = three_in<Dev>(dx, first, n);
+    for (int k = 0; k < 3; ++k) EXPECT_EQ(bits(dev.value(k)), bits(host.value(k))) << "sum " << k << " from " << first;
+  }
+  // A non-finite term makes its sum NaN in every space, and only its sum.
+  x(n / 2) = std::numeric_limits<Real>::infinity();
+  x(n / 2 + 1) = std::numeric_limits<Real>::quiet_NaN();
+  Kokkos::deep_copy(dx, x);
+  const ExactSums<3> host = three_in<Host>(x, 0, n);
+  const ExactSums<3> dev = three_in<Dev>(dx, 0, n);
+  for (int k = 0; k < 3; ++k) {
+    EXPECT_TRUE(std::isnan(dev.value(k)) == std::isnan(host.value(k))) << "sum " << k;
+    EXPECT_EQ(dev.nonfinite[k], host.nonfinite[k]) << "sum " << k;
+  }
+  EXPECT_EQ(dev.nonfinite[0], 2);
 }

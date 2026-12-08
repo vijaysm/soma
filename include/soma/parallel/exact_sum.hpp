@@ -28,17 +28,25 @@
 /// The terms themselves must be the same bits wherever they are computed:
 /// that holds for one build (each expression contracted alike, as compilers
 /// do by default), not under -ffast-math, which also drops the NaN checks.
-/// On a GPU the 552-byte accumulator per sum is a large reduction value:
-/// Kokkos's Cuda reduction keeps a warp of them and two more, 34, in a
-/// block's shared memory (48 KiB), and throws past that, so a kernel there
-/// reduces at most two sums (exact::most_sums_on_device; reduce_exact checks
-/// when compiled). More sums take more passes.
+///
+/// reduce_exact hands its body an ExactAdder. In a host space that adds to
+/// each thread's ExactSums, joined by the reducer above. Off the host a
+/// 552-byte accumulator per thread would be the reduction value, spilled out
+/// of registers and joined through shared memory, normalized at every join;
+/// there instead every term is added to the accumulator of its work group,
+/// in shared memory, by three integer atomics, and each group's words are
+/// added to one accumulator in the space by as many more. Integer addition
+/// is associative, so the order the atomics land in does not matter, and a
+/// pass of at most 2^28 terms keeps every word below 2^60.
 
 #include <algorithm>
 #include <array>
 #include <cstddef>
 #include <cstdint>
 #include <span>
+#include <mutex>
+#include <string>
+#include <type_traits>
 
 #include <Kokkos_Core.hpp>
 
@@ -52,7 +60,6 @@ namespace exact {
 inline constexpr int digits = 68;      ///< 32 bits each, from 2^-1074 up
 inline constexpr int radix_bits = 32;  ///< a word holds 2^31 digits' worth of carries
 inline constexpr std::int64_t terms_per_pass = std::int64_t{1} << 28;
-inline constexpr int most_sums_on_device = 2;  ///< in one kernel, off the host
 
 /// Adds the finite double x to the digits d, exactly.
 KOKKOS_INLINE_FUNCTION void add(std::int64_t* d, Real x) {
@@ -84,6 +91,26 @@ KOKKOS_INLINE_FUNCTION void normalize(std::int64_t* d) {
     carry = v >> radix_bits;  // arithmetic: the floor
   }
   d[digits - 1] += carry;
+}
+
+/// Adds the finite double x to the digits d, as add does, by atomic additions:
+/// for digits shared by the threads of a kernel.
+KOKKOS_INLINE_FUNCTION void atomic_add(std::int64_t* d, Real x) {
+  const auto bits = Kokkos::bit_cast<std::uint64_t>(x);
+  const auto field = static_cast<int>((bits >> 52) & 0x7ff);
+  std::uint64_t m = bits & ((std::uint64_t{1} << 52) - 1);
+  if (field != 0) m |= std::uint64_t{1} << 52;
+  if (m == 0) return;
+  const int s = field == 0 ? 0 : field - 1;
+  const int i = s / radix_bits, o = s % radix_bits;
+  constexpr std::uint64_t low = 0xffffffffu;
+  const std::uint64_t d0 = (m << o) & low;
+  const std::uint64_t d1 = o == 0 ? (m >> 32) & low : (m >> (32 - o)) & low;
+  const std::uint64_t d2 = o == 0 ? 0 : m >> (64 - o);
+  const std::int64_t sign = (bits >> 63) != 0 ? -1 : 1;
+  if (d0 != 0) Kokkos::atomic_add(&d[i], sign * static_cast<std::int64_t>(d0));
+  if (d1 != 0) Kokkos::atomic_add(&d[i + 1], sign * static_cast<std::int64_t>(d1));
+  if (d2 != 0) Kokkos::atomic_add(&d[i + 2], sign * static_cast<std::int64_t>(d2));
 }
 
 /// The digits' value rounded to the nearest double, ties to even (a total in
@@ -141,12 +168,6 @@ struct ExactSums {
   KOKKOS_INLINE_FUNCTION Real value(int k) const {
     return nonfinite[k] != 0 ? Kokkos::Experimental::quiet_NaN_v<Real> : exact::to_real(d[k]);
   }
-  /// Sum k becomes sum j of o.
-  template <int J>
-  void set(int k, const ExactSums<J>& o, int j) {
-    for (int i = 0; i < exact::digits; ++i) d[k][i] = o.d[j][i];
-    nonfinite[k] = o.nonfinite[j];
-  }
   KOKKOS_INLINE_FUNCTION void join(const ExactSums& o) {
     for (int k = 0; k < K; ++k) {
       for (int i = 0; i < exact::digits; ++i) d[k][i] += o.d[k][i];
@@ -155,6 +176,112 @@ struct ExactSums {
     normalize();
   }
 };
+
+/// What a reduce_exact body adds its terms to: acc.add(k, x) adds x to sum k
+/// exactly, a non-finite x making that sum NaN.
+template <int K>
+class ExactAdder {
+ public:
+  /// Into one thread's sums (a host space).
+  KOKKOS_INLINE_FUNCTION explicit ExactAdder(ExactSums<K>& sums) : sums_(&sums) {}
+  /// Into K accumulators of exact::digits words each, then K counts of
+  /// non-finite terms, shared by the threads that add (by atomics).
+  KOKKOS_INLINE_FUNCTION explicit ExactAdder(std::int64_t* words) : words_(words) {}
+
+  KOKKOS_INLINE_FUNCTION void add(int k, Real x) const {
+    if (sums_ != nullptr) {
+      sums_->add(k, x);
+    } else if (Kokkos::isfinite(x)) {
+      exact::atomic_add(words_ + k * exact::digits, x);
+    } else {
+      Kokkos::atomic_inc(&words_[K * exact::digits + k]);
+    }
+  }
+
+ private:
+  ExactSums<K>* sums_ = nullptr;
+  std::int64_t* words_ = nullptr;
+};
+
+namespace detail {
+
+/// The words of K shared accumulators and their non-finite counts.
+template <int K>
+inline constexpr int exact_words = K * (exact::digits + 1);
+
+/// reduce_exact's host kernel: each index into its thread's sums.
+template <int K, class Body>
+struct ExactHostBody {
+  Body body;
+  KOKKOS_INLINE_FUNCTION void operator()(const LO i, ExactSums<K>& sums) const {
+    const ExactAdder<K> acc(sums);
+    body(i, acc);
+  }
+};
+
+/// reduce_exact's device kernel: a team takes `chunk` indices from `first`,
+/// adds into `copies` accumulators in its shared memory (fewer threads
+/// contend for each word), then adds those to `total` in the space.
+template <int K, class Exec, class Body>
+struct ExactTeamBody {
+  using Team = typename Kokkos::TeamPolicy<Exec>::member_type;
+  using Shared = Kokkos::View<std::int64_t*, typename Exec::scratch_memory_space, Kokkos::MemoryUnmanaged>;
+  static constexpr int copies = 4;
+
+  Body body;
+  Kokkos::View<std::int64_t*, typename Exec::memory_space> total;
+  LO first = 0, last = 0, chunk = 0;
+
+  static std::size_t shared_bytes() { return Shared::shmem_size(copies * exact_words<K>); }
+
+  KOKKOS_INLINE_FUNCTION void operator()(const Team& team) const {
+    const Shared words(team.team_scratch(0), copies * exact_words<K>);
+    Kokkos::parallel_for(Kokkos::TeamThreadRange(team, copies * exact_words<K>), [&](const int w) { words(w) = 0; });
+    team.team_barrier();
+    // In 64 bits: the last chunk may end past LO's range.
+    const std::int64_t begin = first + std::int64_t{team.league_rank()} * chunk;
+    const auto end = static_cast<LO>(Kokkos::min(std::int64_t{last}, begin + chunk));
+    Kokkos::parallel_for(Kokkos::TeamThreadRange(team, static_cast<LO>(begin), end), [&](const LO i) {
+      const ExactAdder<K> acc(words.data() + ((i - first) % copies) * exact_words<K>);
+      body(i, acc);
+    });
+    team.team_barrier();
+    Kokkos::parallel_for(Kokkos::TeamThreadRange(team, exact_words<K>), [&](const int w) {
+      std::int64_t sum = 0;
+      for (int c = 0; c < copies; ++c) sum += words(c * exact_words<K> + w);
+      if (sum != 0) Kokkos::atomic_add(&total(w), sum);
+    });
+  }
+};
+
+/// The words a device kernel adds its sums into, and their host copy: one
+/// pair per K and space, kept from call to call (an allocation a call cost
+/// as much as the sums), freed as Kokkos finalizes. `lock` serializes the
+/// calls that share them.
+template <int K, class MemSpace>
+struct ExactBuffer {
+  Kokkos::View<std::int64_t*, MemSpace> words;
+  typename Kokkos::View<std::int64_t*, MemSpace>::host_mirror_type host;
+  std::mutex lock;
+
+  static ExactBuffer& get() {
+    static ExactBuffer* buffer = nullptr;
+    static std::mutex made;
+    const std::lock_guard<std::mutex> guard(made);
+    if (buffer == nullptr) {
+      buffer = new ExactBuffer;
+      buffer->words = Kokkos::View<std::int64_t*, MemSpace>("soma::reduce_exact::words", exact_words<K>);
+      buffer->host = Kokkos::create_mirror_view(buffer->words);
+      Kokkos::push_finalize_hook([] {
+        delete buffer;
+        buffer = nullptr;
+      });
+    }
+    return *buffer;
+  }
+};
+
+}  // namespace detail
 
 /// A Kokkos reducer of ExactSums<K> into a host value.
 template <int K>
@@ -174,19 +301,40 @@ struct ExactSumReducer {
   KOKKOS_INLINE_FUNCTION bool references_scalar() const { return true; }
 };
 
-/// ExactSums<K> of body(i, sums) over [first, last), in passes of at most
-/// exact::terms_per_pass indices (body adds at most one term per sum per
-/// index); normalized.
+/// ExactSums<K> of body(i, acc) over [first, last), acc an ExactAdder<K>, in
+/// passes of at most exact::terms_per_pass indices (body adds at most one
+/// term per sum per index); normalized. The same bits in every space.
 template <int K, class Exec, class Body>
 ExactSums<K> reduce_exact(const char* label, LO first, LO last, const Body& body) {
-  static_assert(K <= exact::most_sums_on_device || Kokkos::SpaceAccessibility<Exec, Kokkos::HostSpace>::accessible,
-                "a kernel reduces at most exact::most_sums_on_device exact sums off the host");
   ExactSums<K> total;
   for (std::int64_t at = first; at < last; at += exact::terms_per_pass) {
+    const auto begin = static_cast<LO>(at);
     const auto end = static_cast<LO>(std::min<std::int64_t>(last, at + exact::terms_per_pass));
     ExactSums<K> part;
-    Kokkos::parallel_reduce(label, Kokkos::RangePolicy<Exec, Kokkos::IndexType<LO>>(static_cast<LO>(at), end), body,
-                            ExactSumReducer<K>(part));
+    // A host backend's threads; a device's, even one that can read host
+    // memory (unified memory), take the team path.
+    if constexpr (std::is_same_v<typename Exec::memory_space, Kokkos::HostSpace>) {
+      Kokkos::parallel_reduce(label, Kokkos::RangePolicy<Exec, Kokkos::IndexType<LO>>(begin, end),
+                              detail::ExactHostBody<K, Body>{body}, ExactSumReducer<K>(part));
+    } else {
+      using Kernel = detail::ExactTeamBody<K, Exec, Body>;
+      constexpr LO chunk = 4096;
+      const LO teams = (end - begin + chunk - 1) / chunk;
+      auto& buffer = detail::ExactBuffer<K, typename Exec::memory_space>::get();
+      const std::lock_guard<std::mutex> guard(buffer.lock);
+      const auto& words = buffer.words;
+      Kokkos::deep_copy(words, std::int64_t{0});
+      Kokkos::parallel_for(label,
+                           Kokkos::TeamPolicy<Exec>(teams, Kokkos::AUTO)
+                               .set_scratch_size(0, Kokkos::PerTeam(Kernel::shared_bytes())),
+                           Kernel{body, words, begin, end, chunk});
+      const auto& host = buffer.host;
+      Kokkos::deep_copy(host, words);
+      for (int k = 0; k < K; ++k) {
+        for (int i = 0; i < exact::digits; ++i) part.d[k][i] = host(k * exact::digits + i);
+        part.nonfinite[k] = host(K * exact::digits + k);
+      }
+    }
     part.normalize();
     total.join(part);
   }

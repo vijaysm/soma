@@ -14,6 +14,7 @@
 
 #include <Kokkos_Core.hpp>
 
+#include "soma/algorithms/side_table.hpp"
 #include "soma/core/mesh.hpp"
 #include "soma/core/types.hpp"
 
@@ -36,6 +37,8 @@ struct Nonconforming {
   std::vector<LO> vertices;
 };
 Nonconforming nonconforming(const Mesh<Kokkos::HostSpace>& mesh);
+/// As above, from the mesh's side_table.
+Nonconforming nonconforming(const Mesh<Kokkos::HostSpace>& mesh, const SideTable& sides);
 
 /// Per cell, the sides of a hex that two triangles of other cells tile, as
 /// fem::stiffness(c, split, k) takes them: 2 bits a side in canonical order,
@@ -49,6 +52,8 @@ struct SplitSides {
   LO odd = 0;
 };
 SplitSides split_sides(const Mesh<Kokkos::HostSpace>& mesh);
+/// As above, from the mesh's side_table.
+SplitSides split_sides(const Mesh<Kokkos::HostSpace>& mesh, const SideTable& sides);
 
 /// Per vertex, 1 on the mesh's skin: a corner of a one-sided side (one cell
 /// has it) that neither lies in another one-sided side nor has one in it, so
@@ -57,6 +62,8 @@ SplitSides split_sides(const Mesh<Kokkos::HostSpace>& mesh);
 /// triangle split in four) is not found, but its corners all hang, and a
 /// hanging vertex is no boundary vertex.
 std::vector<std::uint8_t> conforming_skin(const Mesh<Kokkos::HostSpace>& mesh);
+/// As above, from the mesh's side_table.
+std::vector<std::uint8_t> conforming_skin(const Mesh<Kokkos::HostSpace>& mesh, const SideTable& sides);
 
 }  // namespace soma::detail
 

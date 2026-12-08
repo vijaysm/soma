@@ -179,50 +179,15 @@ CellGroups cell_groups(const Mesh<Kokkos::HostSpace>& mesh, LO rows, bool color,
   return out;
 }
 
-std::vector<std::uint8_t> skin(const Mesh<Kokkos::HostSpace>& mesh) {
-  // The sides of dimension dim - 1, as sorted corner lids, by their least
-  // corner; a side found once among those of its least corner is on the
-  // skin.
-  const int dim = mesh.dim();
-  const LO n = mesh.count(0), cells = mesh.count(dim);
-  const MeshView<Kokkos::HostSpace> m = mesh.view();
-  const auto nv = static_cast<std::size_t>(n);
-  using Key = std::array<LO, 4>;
-  const auto key_of = [](const LO* c, int count) {
-    Key k{-1, -1, -1, -1};
-    std::copy(c, c + std::min(count, 4), k.begin());
-    std::sort(k.begin(), k.begin() + std::min(count, 4));
-    return k;
-  };
-  std::vector<Offset> start(nv + 1, 0);
-  for (LO e = 0; e < cells; ++e) {
-    corner_groups(m, dim, e, dim - 1, [&](const LO* c, int count) {
-      ++start[static_cast<std::size_t>(key_of(c, count)[0]) + 1];
-    });
-  }
-  for (std::size_t v = 0; v < nv; ++v) start[v + 1] += start[v];
-  std::vector<std::pair<Key, int>> sides(static_cast<std::size_t>(start[nv]));
-  {
-    std::vector<Offset> at(start.begin(), start.end() - 1);
-    for (LO e = 0; e < cells; ++e) {
-      corner_groups(m, dim, e, dim - 1, [&](const LO* c, int count) {
-        const Key k = key_of(c, count);
-        sides[static_cast<std::size_t>(at[static_cast<std::size_t>(k[0])]++)] = {k, std::min(count, 4)};
-      });
-    }
-  }
-  std::vector<std::uint8_t> out(nv, 0);
-  for (std::size_t v = 0; v < nv; ++v) {
-    const auto first = sides.begin() + static_cast<std::ptrdiff_t>(start[v]);
-    const auto last = sides.begin() + static_cast<std::ptrdiff_t>(start[v + 1]);
-    std::sort(first, last);
-    for (auto s = first; s != last;) {
-      auto t = s;
-      while (t != last && t->first == s->first) ++t;
-      if (t - s == 1) {
-        for (int i = 0; i < s->second; ++i) out[static_cast<std::size_t>(s->first[static_cast<std::size_t>(i)])] = 1;
-      }
-      s = t;
+std::vector<std::uint8_t> skin(const Mesh<Kokkos::HostSpace>& mesh) { return skin(mesh, side_table(mesh)); }
+
+std::vector<std::uint8_t> skin(const Mesh<Kokkos::HostSpace>& mesh, const SideTable& sides) {
+  // The corners of each side that one cell alone has.
+  std::vector<std::uint8_t> out(static_cast<std::size_t>(mesh.count(0)), 0);
+  for (Offset i = 0; i < sides.slots(); ++i) {
+    if (!sides.once(i)) continue;
+    for (const LO v : sides.key[static_cast<std::size_t>(i)]) {
+      if (v >= 0) out[static_cast<std::size_t>(v)] = 1;
     }
   }
   return out;

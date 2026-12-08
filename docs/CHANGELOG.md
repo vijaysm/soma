@@ -165,10 +165,20 @@ Library:
 - Constants in device conditionals are written as `Real` (`Real{-1} : Real{0}`): icpx for PVC
   turned the `int` -1 of a conditional into +1, tripling some tets' Jacobians on the device.
 - View labels reach View constructors as `std::string`: the legacy View rejects `const char*`.
-- A kernel reduces at most two exact sums off the host (`exact::most_sums_on_device`, checked
-  by `reduce_exact` when compiled): Kokkos's Cuda reduction holds 34 values in a block's 48 KiB
-  of shared memory, and one sum is 552 bytes. A reproducible CG solve sums (b, b) in a pass of
-  its own, with the same bits; it threw on a CUDA device before.
+- Exact sums off the host no longer reduce a 552-byte accumulator per thread through Kokkos's
+  reduction, which spilled on PVC (30-45 times a plain sum's time) and threw past two sums on a
+  CUDA device (34 values in a block's 48 KiB). `reduce_exact` gives its body an `ExactAdder<K>`
+  (`acc.add(k, x)`, as before): in a host space it adds to each thread's `ExactSums`; off the
+  host to its work group's accumulators in shared memory by integer atomics, then to one in the
+  space. The sums have the same bits as before, and a kernel takes any number of them. A
+  reproducible CG solve on a PVC tile (`bench_solvers`, 128^3 hexes) takes 0.37 s in place of 0.83 s.
+  `reduce_exact` bodies take `const ExactAdder<K>&` in place of `ExactSums<K>&`.
+- FemSpace's and FvSpace's setup match every side once (`detail::side_table`, built by the host
+  backend's threads) in place of sorting all of them five times over: `nonconforming`,
+  `split_sides`, `conforming_skin`, `skin` and `fv_plan` take the table, and FvSpace finds a
+  face by its side's class in place of a `std::map` of corners. The plans are unchanged, bit for
+  bit. On a 128^3 hex box, 52 threads of an Aurora node (`bench_solvers`): FemSpace 8.3 s to
+  1.4 s, FvSpace 9.3 s to 2.7 s.
 - A mirror from a space the host cannot read into a host space maps the pages of every
   destination View of 1 MiB or more from the host backend's threads before the copy. A fresh
   allocation is unmapped until written, and the CUDA driver stages a pageable destination and

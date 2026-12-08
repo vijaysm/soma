@@ -11,6 +11,7 @@
 #include <utility>
 #include <vector>
 
+#include "soma/algorithms/side_table.hpp"
 #include "soma/core/mesh_view.hpp"
 #include "soma/topology/sides.hpp"
 
@@ -18,14 +19,7 @@ namespace soma::detail {
 
 namespace {
 
-using Key = std::array<LO, 4>;  // a side's corners, sorted, -1 padded
-
-Key key_of(const topology::Side& s) {
-  Key k{-1, -1, -1, -1};
-  std::copy(s.v, s.v + s.n, k.begin());
-  std::sort(k.begin(), k.begin() + s.n);
-  return k;
-}
+using Key = SideTable::Key;
 
 // The edges of one-sided sides that have the end of another of them inside:
 // each side of an edge (a, m) on an edge (a, b), m strictly between a and b,
@@ -38,8 +32,8 @@ LO hanging_edges(const MeshView<Kokkos::HostSpace>& m, int dim, LO cells, const 
   std::vector<std::pair<LO, LO>> ends;  // (a, b) and (b, a) of every edge of a one-sided side
   for (LO e = 0; e < cells; ++e) {
     for (int s = 0; s < topology::side_count(m, dim, e, dim - 1); ++s) {
+      if (!one_sided(e, s)) continue;
       const topology::Side sd = topology::side_of(m, dim, e, dim - 1, s);
-      if (!one_sided(sd, e)) continue;
       for (int k = 0; k < (sd.n == 2 ? 1 : sd.n); ++k) {
         const LO a = sd.v[k], b = sd.v[(k + 1) % sd.n];
         ends.emplace_back(a, b);
@@ -91,99 +85,94 @@ LO nonconforming_sides(const Mesh<Kokkos::HostSpace>& mesh) {
 }
 
 Nonconforming nonconforming(const Mesh<Kokkos::HostSpace>& mesh) {
+  return mesh.dim() < 2 ? Nonconforming{} : nonconforming(mesh, side_table(mesh));
+}
+
+Nonconforming nonconforming(const Mesh<Kokkos::HostSpace>& mesh, const SideTable& sides) {
   Nonconforming out;
   const int dim = mesh.dim();
   if (dim < 2) return out;
   const MeshView<Kokkos::HostSpace> m = mesh.view();
   const LO cells = m.count(dim);
-  std::vector<Key> keys;
-  for (LO e = 0; e < cells; ++e) {
-    for (int s = 0; s < topology::side_count(m, dim, e, dim - 1); ++s) keys.push_back(key_of(topology::side_of(m, dim, e, dim - 1, s)));
-  }
-  std::sort(keys.begin(), keys.end());
-  const auto once = [&](const Key& k) {
-    const auto [lo, hi] = std::equal_range(keys.begin(), keys.end(), k);
-    return hi - lo == 1;
-  };
-  out.hanging = hanging_edges(m, dim, cells, mesh.coords(), [&](const topology::Side& sd, LO) { return once(key_of(sd)); },
-                              &out.vertices);
+  out.hanging = hanging_edges(m, dim, cells, mesh.coords(),
+                              [&](LO e, int s) { return sides.once(sides.slot(e, s)); }, &out.vertices);
   std::sort(out.vertices.begin(), out.vertices.end());
   out.vertices.erase(std::unique(out.vertices.begin(), out.vertices.end()), out.vertices.end());
   if (dim == 3) {
     // A one-sided quad and a one-sided triangle on three of its corners.
-    for (std::size_t i = 0; i < keys.size(); ++i) {
-      const Key& q = keys[i];
-      if (q[3] < 0 || (i > 0 && keys[i - 1] == q) || (i + 1 < keys.size() && keys[i + 1] == q)) continue;
-      for (int skip = 0; skip < 4; ++skip) {
-        Key t{-1, -1, -1, -1};
-        for (int j = 0, k = 0; j < 4; ++j) {
-          if (j != skip) t[static_cast<std::size_t>(k++)] = q[static_cast<std::size_t>(j)];
-        }
-        if (once(t)) ++out.split_quads;
-      }
-    }
+    LO split = 0;
+    Kokkos::parallel_reduce(
+        "soma::nonconforming::split_quads", Kokkos::RangePolicy<Kokkos::DefaultHostExecutionSpace,
+                                                                Kokkos::IndexType<Offset>>(0, sides.slots()),
+        [&](const Offset i, LO& found) {
+          const Key& q = sides.key[static_cast<std::size_t>(i)];
+          if (q[3] < 0 || !sides.once(i)) return;
+          for (int skip = 0; skip < 4; ++skip) {
+            Key t{-1, -1, -1, -1};
+            for (int j = 0, k = 0; j < 4; ++j) {
+              if (j != skip) t[static_cast<std::size_t>(k++)] = q[static_cast<std::size_t>(j)];
+            }
+            if (sides.count_of(t) == 1) ++found;
+          }
+        },
+        split);
+    out.split_quads = split;
   }
   return out;
 }
 
 SplitSides split_sides(const Mesh<Kokkos::HostSpace>& mesh) {
+  if (mesh.dim() != 3) {
+    SplitSides out;
+    out.code.assign(static_cast<std::size_t>(mesh.count(mesh.dim())), 0);
+    return out;
+  }
+  return split_sides(mesh, side_table(mesh));
+}
+
+SplitSides split_sides(const Mesh<Kokkos::HostSpace>& mesh, const SideTable& sides) {
   SplitSides out;
   const int dim = mesh.dim();
   const MeshView<Kokkos::HostSpace> m = mesh.view();
   const LO cells = m.count(dim);
   out.code.assign(static_cast<std::size_t>(cells), 0);
   if (dim != 3) return out;
-  std::vector<Key> keys;
-  for (LO e = 0; e < cells; ++e) {
-    for (int s = 0; s < topology::side_count(m, dim, e, dim - 1); ++s) keys.push_back(key_of(topology::side_of(m, dim, e, dim - 1, s)));
-  }
-  std::sort(keys.begin(), keys.end());
-  const auto once = [&](const Key& k) {
-    const auto [lo, hi] = std::equal_range(keys.begin(), keys.end(), k);
-    return hi - lo == 1;
-  };
   const auto triangle = [&](LO a, LO b, LO c) {
-    topology::Side t;
-    t.n = 3;
-    t.v[0] = a;
-    t.v[1] = b;
-    t.v[2] = c;
-    return once(key_of(t));
+    const LO v[3] = {a, b, c};
+    return sides.count_of(side_key(v, 3)) == 1;
   };
   const LO owned = mesh.segment_table(dim).owned_end;
-  for (LO e = 0; e < cells; ++e) {
-    if (m.topology(dim, e) != Topology::hex) continue;
-    for (int s = 0; s < 6; ++s) {
-      const topology::Side q = topology::side_of(m, dim, e, dim - 1, s);
-      if (!once(key_of(q))) continue;
-      const LO* v = q.v;
-      const bool a = triangle(v[0], v[1], v[2]), b = triangle(v[0], v[2], v[3]);
-      const bool c = triangle(v[0], v[1], v[3]), d = triangle(v[1], v[2], v[3]);
-      const bool by02 = a && b && !c && !d, by13 = c && d && !a && !b;
-      if (by02 || by13) {
-        out.code[static_cast<std::size_t>(e)] |= static_cast<std::uint16_t>((by02 ? 1u : 2u) << (2 * s));
-      } else if ((a || b || c || d) && e < owned) {
-        ++out.odd;
-      }
-    }
-  }
+  Kokkos::parallel_reduce(
+      "soma::split_sides", Kokkos::RangePolicy<Kokkos::DefaultHostExecutionSpace, Kokkos::IndexType<LO>>(0, cells),
+      [&](const LO e, LO& odd) {
+        if (m.topology(dim, e) != Topology::hex) return;
+        for (int s = 0; s < 6; ++s) {
+          if (!sides.once(sides.slot(e, s))) continue;
+          const topology::Side q = topology::side_of(m, dim, e, dim - 1, s);
+          const LO* v = q.v;
+          const bool a = triangle(v[0], v[1], v[2]), b = triangle(v[0], v[2], v[3]);
+          const bool c = triangle(v[0], v[1], v[3]), d = triangle(v[1], v[2], v[3]);
+          const bool by02 = a && b && !c && !d, by13 = c && d && !a && !b;
+          if (by02 || by13) {
+            out.code[static_cast<std::size_t>(e)] |= static_cast<std::uint16_t>((by02 ? 1u : 2u) << (2 * s));
+          } else if ((a || b || c || d) && e < owned) {
+            ++odd;
+          }
+        }
+      },
+      out.odd);
   return out;
 }
 
 std::vector<std::uint8_t> conforming_skin(const Mesh<Kokkos::HostSpace>& mesh) {
+  return conforming_skin(mesh, side_table(mesh));
+}
+
+std::vector<std::uint8_t> conforming_skin(const Mesh<Kokkos::HostSpace>& mesh, const SideTable& sides) {
   const int dim = mesh.dim();
   const MeshView<Kokkos::HostSpace> m = mesh.view();
   const LO cells = m.count(dim), nv = m.count(0);
   const auto x = mesh.coords();
-  std::vector<Key> keys;
-  for (LO e = 0; e < cells; ++e) {
-    for (int s = 0; s < topology::side_count(m, dim, e, dim - 1); ++s) keys.push_back(key_of(topology::side_of(m, dim, e, dim - 1, s)));
-  }
-  std::sort(keys.begin(), keys.end());
-  const auto once = [&](const Key& k) {
-    const auto [lo, hi] = std::equal_range(keys.begin(), keys.end(), k);
-    return hi - lo == 1;
-  };
   struct Lone {
     topology::Side side;
     LO cell;
@@ -192,8 +181,8 @@ std::vector<std::uint8_t> conforming_skin(const Mesh<Kokkos::HostSpace>& mesh) {
   std::vector<std::vector<std::size_t>> at(static_cast<std::size_t>(nv));
   for (LO e = 0; e < cells; ++e) {
     for (int s = 0; s < topology::side_count(m, dim, e, dim - 1); ++s) {
+      if (!sides.once(sides.slot(e, s))) continue;
       const topology::Side sd = topology::side_of(m, dim, e, dim - 1, s);
-      if (!once(key_of(sd))) continue;
       for (int j = 0; j < sd.n; ++j) at[static_cast<std::size_t>(sd.v[j])].push_back(lone.size());
       lone.push_back({sd, e});
     }

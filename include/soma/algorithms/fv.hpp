@@ -387,7 +387,7 @@ class FvSpace {
     const auto volume = volume_;
     if (reproducible_) {
       const auto sums = reduce_exact<1, Exec>("soma::FvSpace::total_exact", 0, rows_,
-                                              KOKKOS_LAMBDA(const LO c, ExactSums<1>& acc) {
+                                              KOKKOS_LAMBDA(const LO c, const ExactAdder<1>& acc) {
                                                 acc.add(0, volume(c) * u(c));
                                               });
       return allreduce_exact(comm, sums)[0];

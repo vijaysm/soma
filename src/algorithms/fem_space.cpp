@@ -6,6 +6,7 @@
 #include <bit>
 #include <cstddef>
 #include <map>
+#include <optional>
 #include <algorithm>
 #include <cstdint>
 #include <limits>
@@ -164,7 +165,8 @@ bool fem_supported(const Mesh<Kokkos::HostSpace>& mesh) {
   return true;
 }
 
-FemPlan fem_plan(const Mesh<Kokkos::HostSpace>& mesh, Assembly assembly, const HangingConstraints* hc) {
+FemPlan fem_plan(const Mesh<Kokkos::HostSpace>& mesh, Assembly assembly, const HangingConstraints* hc,
+                 const SideTable* sides) {
   if (hc != nullptr) assembly = Assembly::gather;
   const int dim = mesh.dim();
   const MeshView<Kokkos::HostSpace> m = mesh.view();
@@ -251,10 +253,12 @@ FemPlan fem_plan(const Mesh<Kokkos::HostSpace>& mesh, Assembly assembly, const H
       }
     }
   }
-  p.skin = skin(mesh);
+  std::optional<SideTable> built;
+  if (sides == nullptr) sides = &built.emplace(side_table(mesh));
+  p.skin = skin(mesh, *sides);
   if (hc != nullptr) {
     constrain(mesh, *hc, p);
-    p.skin = conforming_skin(mesh);
+    p.skin = conforming_skin(mesh, *sides);
     // A hanging vertex is fixed by its masters, never by a boundary verdict.
     for (std::size_t v = 0; v < p.hanging.size(); ++v) {
       if (p.hanging[v] != 0) p.skin[v] = 0;

@@ -122,6 +122,7 @@ algorithms/refine
 algorithms/refine_graded
 algorithms/remap
 algorithms/sample
+algorithms/side_table
 ```
 
 ## `soma/sem`

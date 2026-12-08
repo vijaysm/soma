@@ -137,6 +137,7 @@ endif()
 soma_add_test(test_refine_quads SOURCES unit/test_refine_quads.cpp RANKS 1 2 3 4 5 7 8)
 soma_add_test(test_refine_graded SOURCES unit/test_refine_graded.cpp RANKS 1 2 4)
 soma_add_test(test_components SOURCES unit/test_components.cpp RANKS 1 2 3 4 8)
+soma_add_test(test_side_table SOURCES unit/test_side_table.cpp RANKS 1 2 3)
 soma_add_test(test_fv SOURCES unit/test_fv.cpp RANKS 1 2 3 4 5 7 8)
 # The convergence studies and coarse-fine tests take over two minutes on 8 ranks of one machine.
 foreach(np 1 2 3 4 5 7 8)

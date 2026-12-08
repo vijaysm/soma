@@ -8,24 +8,20 @@
 #include <cmath>
 #include <cstddef>
 #include <limits>
-#include <map>
+#include <stdexcept>
+#include <unordered_map>
 #include <utility>
 #include <vector>
 
+#include "soma/algorithms/side_table.hpp"
 #include "soma/topology/sides.hpp"
 
 namespace soma::detail {
 
 namespace {
 
-using Key = std::array<LO, 4>;  // a side's corners, sorted, -1 padded
-
-Key key_of(const topology::Side& s) {
-  Key k{-1, -1, -1, -1};
-  std::copy(s.v, s.v + s.n, k.begin());
-  std::sort(k.begin(), k.begin() + s.n);
-  return k;
-}
+using Key = SideTable::Key;
+using HostRange = Kokkos::RangePolicy<Kokkos::DefaultHostExecutionSpace, Kokkos::IndexType<LO>>;
 
 bool supported_cell(Topology t, int dim) {
   return dim == 2 ? (t == Topology::tri || t == Topology::quad) : (t == Topology::tet || t == Topology::hex);
@@ -68,7 +64,7 @@ template <class Coords, class Gid>
 void cell_geometry(const MeshView<Kokkos::HostSpace>& m, int dim, LO cells, LO owned, const Coords& x, const Gid& gid,
                    FvPlan& p) {
   p.cell_centroid.assign(3 * static_cast<std::size_t>(cells), 0);
-  for (LO e = 0; e < cells; ++e) {
+  Kokkos::parallel_for("soma::fv_plan::centroids", HostRange(0, cells), [&](const LO e) {
     std::array<LO, 8> v{};
     const LO n = m.num_vertices(dim, e);
     for (LO k = 0; k < n; ++k) v[static_cast<std::size_t>(k)] = m.vertex(dim, e, k);
@@ -78,12 +74,13 @@ void cell_geometry(const MeshView<Kokkos::HostSpace>& m, int dim, LO cells, LO o
       for (LO k = 0; k < n; ++k) sum += x(v[static_cast<std::size_t>(k)], q);
       p.cell_centroid[3 * static_cast<std::size_t>(e) + static_cast<std::size_t>(q)] = sum / static_cast<Real>(n);
     }
-  }
+  });
+  Kokkos::DefaultHostExecutionSpace().fence();
   const auto at = [&](LO e, int q) {
     return p.cell_centroid[3 * static_cast<std::size_t>(e) + static_cast<std::size_t>(q)];
   };
   p.lsq.assign(9 * static_cast<std::size_t>(owned), 0);
-  for (LO c = 0; c < owned; ++c) {
+  Kokkos::parallel_for("soma::fv_plan::lsq", HostRange(0, owned), [&](const LO c) {
     const auto ci = static_cast<std::size_t>(c);
     std::array<Real, 9> a{};
     for (Offset k = p.cell_offsets[ci]; k < p.cell_offsets[ci + 1]; ++k) {
@@ -98,7 +95,7 @@ void cell_geometry(const MeshView<Kokkos::HostSpace>& m, int dim, LO cells, LO o
     Real* inv = &p.lsq[9 * ci];
     if (dim == 2) {
       const Real det = a[0] * a[4] - a[1] * a[3], scale = (a[0] + a[4]) / 2;
-      if (!(det > 1e-10 * scale * scale)) continue;
+      if (!(det > 1e-10 * scale * scale)) return;
       inv[0] = a[4] / det;
       inv[1] = -a[1] / det;
       inv[3] = -a[3] / det;
@@ -108,10 +105,11 @@ void cell_geometry(const MeshView<Kokkos::HostSpace>& m, int dim, LO cells, LO o
                                    a[5] * a[6] - a[3] * a[8], a[0] * a[8] - a[2] * a[6], a[2] * a[3] - a[0] * a[5],
                                    a[3] * a[7] - a[4] * a[6], a[1] * a[6] - a[0] * a[7], a[0] * a[4] - a[1] * a[3]};
       const Real det = a[0] * co[0] + a[1] * co[3] + a[2] * co[6], scale = (a[0] + a[4] + a[8]) / 3;
-      if (!(det > 1e-10 * scale * scale * scale)) continue;
+      if (!(det > 1e-10 * scale * scale * scale)) return;
       for (std::size_t i = 0; i < 9; ++i) inv[i] = co[i] / det;
     }
-  }
+  });
+  Kokkos::DefaultHostExecutionSpace().fence();
 }
 
 }  // namespace
@@ -140,38 +138,14 @@ FvPlan fv_plan(const Mesh<Kokkos::HostSpace>& mesh) {
   const auto side = [&](LO e, int s) { return topology::side_of(m, dim, e, facet, s); };
   const auto sides_of = [&](LO e) { return topology::side_count(m, dim, e, facet); };
 
-  // Every side here by its least corner.
-  struct Entry {
-    Key key;
-    LO cell;
-  };
+  // Every side here, matched by its corners; a class is the sides of one key.
+  const SideTable table = side_table(mesh);
   const auto nvs = static_cast<std::size_t>(nv);
-  std::vector<std::size_t> start(nvs + 1, 0);
-  for (LO e = 0; e < cells; ++e) {
-    for (int s = 0; s < sides_of(e); ++s) ++start[static_cast<std::size_t>(key_of(side(e, s))[0]) + 1];
-  }
-  for (std::size_t v = 0; v < nvs; ++v) start[v + 1] += start[v];
-  std::vector<Entry> entries(start[nvs]);
-  {
-    std::vector<std::size_t> at(start.begin(), start.end() - 1);
-    for (LO e = 0; e < cells; ++e) {
-      for (int s = 0; s < sides_of(e); ++s) {
-        const Key key = key_of(side(e, s));
-        entries[at[static_cast<std::size_t>(key[0])]++] = {key, e};
-      }
-    }
-  }
-  // The other cell with side `key`, -1 if none; -2 if more than one.
-  const auto neighbour = [&](const Key& key, LO e) {
-    LO found = -1;
-    const auto v = static_cast<std::size_t>(key[0]);
-    for (std::size_t i = start[v]; i < start[v + 1]; ++i) {
-      if (entries[i].cell == e || entries[i].key != key) continue;
-      if (found != -1) return LO{-2};
-      found = entries[i].cell;
-    }
-    return found;
-  };
+  const auto slot = [&](LO e, int s) { return table.slot(e, s); };
+  const auto klass = [&](LO e, int s) { return table.klass[static_cast<std::size_t>(slot(e, s))]; };
+  const auto key_at = [&](LO e, int s) -> const Key& { return table.key[static_cast<std::size_t>(slot(e, s))]; };
+  // The other cell with side s of cell e, -1 if none; -2 if more than one.
+  const auto neighbour = [&](LO e, int s) { return table.other(slot(e, s), e); };
 
   // A side's area vector and centroid, from its corners in gid order: the
   // same bits on every rank that holds it.
@@ -208,8 +182,8 @@ FvPlan fv_plan(const Mesh<Kokkos::HostSpace>& mesh) {
   std::vector<std::vector<std::size_t>> lone_at(nvs);  // per vertex, the one-sided sides on it
   for (LO e = 0; e < cells; ++e) {
     for (int s = 0; s < sides_of(e); ++s) {
-      const Key key = key_of(side(e, s));
-      if (neighbour(key, e) != -1) continue;
+      if (neighbour(e, s) != -1) continue;
+      const Key& key = key_at(e, s);
       for (int j = 0; j < 4 && key[static_cast<std::size_t>(j)] >= 0; ++j) {
         lone_at[static_cast<std::size_t>(key[static_cast<std::size_t>(j)])].push_back(lone.size());
       }
@@ -260,8 +234,10 @@ FvPlan fv_plan(const Mesh<Kokkos::HostSpace>& mesh) {
     }
     return true;
   };
-  std::map<Key, std::vector<std::size_t>> tiles;  // a coarse side tiled whole: its tiles (into lone)
-  std::map<Key, std::size_t> coarse;              // a tile: the coarse side it lies in (into lone)
+  // By class: a coarse side tiled whole, its tiles (into lone); a tile, the
+  // coarse side it lies in (into lone).
+  std::unordered_map<Offset, std::vector<std::size_t>> tiles;
+  std::unordered_map<Offset, std::size_t> coarse;
   for (std::size_t i = 0; i < lone.size(); ++i) {
     const OneSided& big = lone[i];
     const topology::Side sd = side(big.cell, big.side);
@@ -288,7 +264,7 @@ FvPlan fv_plan(const Mesh<Kokkos::HostSpace>& mesh) {
     std::array<Real, 3> want{}, centroid{}, sum{};
     geometry(sd, want, centroid);
     for (const std::size_t j : found) {
-      coarse.emplace(lone[j].key, i);
+      coarse.emplace(klass(lone[j].cell, lone[j].side), i);
       std::array<Real, 3> a{}, c{};
       geometry(side(lone[j].cell, lone[j].side), a, c);
       const Real along = a[0] * want[0] + a[1] * want[1] + a[2] * want[2];
@@ -308,30 +284,29 @@ FvPlan fv_plan(const Mesh<Kokkos::HostSpace>& mesh) {
         return g;
       };
       std::sort(found.begin(), found.end(), [&](std::size_t a, std::size_t b) { return gids(a) < gids(b); });
-      tiles.emplace(big.key, std::move(found));
+      tiles.emplace(klass(big.cell, big.side), std::move(found));
     } else if (big.cell < owned) {
       ++p.hanging;  // tiled in part: the rest is not here
     }
   }
-  // The faces in place of side s of cell e: (key, the other cell, the side
-  // whose geometry it takes, +1 or -1 for that side's canonical orientation
-  // seen from e).
+  // The faces in place of side s of cell e: (its class, the other cell, the
+  // side whose geometry it takes, +1 or -1 for that side's canonical
+  // orientation seen from e), each passed to `visit`.
   struct Part {
-    Key key;
+    Offset klass;
     LO other;
     LO cell;  // the side (cell, side) giving the geometry
     int side;
     int sign;
   };
-  const auto parts_of = [&](LO e, int s) {
-    std::vector<Part> out;
+  const auto parts_of = [&](LO e, int s, auto&& visit) {
     const topology::Side sd = side(e, s);
-    const Key key = key_of(sd);
+    const Offset key = klass(e, s);
     const int own = canonical(sd, gid).reversed ? -1 : 1;
-    const LO n = neighbour(key, e);
+    const LO n = neighbour(e, s);
     if (n != -1) {
-      out.push_back({key, n, e, s, own});
-      return out;
+      visit(Part{key, n, e, s, own});
+      return;
     }
     if (const auto t = tiles.find(key); t != tiles.end()) {
       std::array<Real, 3> want{}, centroid{};
@@ -341,30 +316,30 @@ FvPlan fv_plan(const Mesh<Kokkos::HostSpace>& mesh) {
         std::array<Real, 3> a{}, c{};
         geometry(side(small.cell, small.side), a, c);
         const Real along = a[0] * want[0] + a[1] * want[1] + a[2] * want[2];
-        out.push_back({small.key, small.cell, small.cell, small.side, along < 0 ? -own : own});
+        visit(Part{klass(small.cell, small.side), small.cell, small.cell, small.side, along < 0 ? -own : own});
       }
-      return out;
+      return;
     }
     // Towards a coarse cell whose side is tiled whole here, or a ghost (its
     // owner checks the tiling).
     if (const auto c = coarse.find(key);
-        c != coarse.end() && (tiles.count(lone[c->second].key) != 0 || lone[c->second].cell >= owned)) {
-      out.push_back({key, lone[c->second].cell, e, s, own});
-      return out;
+        c != coarse.end() && (tiles.count(klass(lone[c->second].cell, lone[c->second].side)) != 0 ||
+                              lone[c->second].cell >= owned)) {
+      visit(Part{key, lone[c->second].cell, e, s, own});
+      return;
     }
-    out.push_back({key, -1, e, s, own});
-    return out;
+    visit(Part{key, -1, e, s, own});
   };
 
-  // +1 where side `key` of cell e, turned as e's volume turns it, runs along
+  // +1 where the side of class `key` of cell e, turned as e's volume turns it, runs along
   // the side's gid-ordered area vector; -1 against it. As the owned cells'
   // loop below computes it, for a ghost.
-  const auto outward_of = [&](LO e, const Key& key) {
+  const auto outward_of = [&](LO e, Offset key) {
     const LO x0 = m.vertex(dim, e, 0);
     Real volume = 0;
     int along = 0;
     for (int s = 0; s < sides_of(e); ++s) {
-      for (const Part& part : parts_of(e, s)) {
+      parts_of(e, s, [&](const Part& part) {
         std::array<Real, 3> area{}, centroid{};
         geometry(side(part.cell, part.side), area, centroid);
         Real dot = 0;
@@ -373,8 +348,8 @@ FvPlan fv_plan(const Mesh<Kokkos::HostSpace>& mesh) {
           dot += area[ii] * (centroid[ii] - x(x0, i));
         }
         volume += part.sign * dot;
-        if (part.key == key) along = part.sign;
-      }
+        if (part.klass == key) along = part.sign;
+      });
     }
     return volume < 0 ? -along : along;
   };
@@ -386,24 +361,25 @@ FvPlan fv_plan(const Mesh<Kokkos::HostSpace>& mesh) {
     std::array<Real, 3> area{}, centroid{};
   };
   std::vector<Face> faces;
-  std::map<Key, LO> index;
+  std::vector<LO> index(static_cast<std::size_t>(table.slots()), -1);  // by class: its face
   for (LO c = 0; c < owned; ++c) {
     for (int s = 0; s < sides_of(c); ++s) {
-      for (const Part& part : parts_of(c, s)) {
+      parts_of(c, s, [&](const Part& part) {
         const LO n = part.other;
         if (n == -2) {
           ++p.nonmanifold;
-          continue;
+          return;
         }
-        if (!(n == -1 || n >= owned || cgid(c) < cgid(n))) continue;
-        if (index.count(part.key) != 0) continue;
+        if (!(n == -1 || n >= owned || cgid(c) < cgid(n))) return;
+        LO& face = index[static_cast<std::size_t>(part.klass)];
+        if (face != -1) return;
         Face f;
         f.a = c;
         f.b = n;
         geometry(side(part.cell, part.side), f.area, f.centroid);
-        index.emplace(part.key, static_cast<LO>(faces.size()));
+        face = static_cast<LO>(faces.size());
         faces.push_back(f);
-      }
+      });
     }
   }
   if (p.nonmanifold != 0) return p;
@@ -414,7 +390,7 @@ FvPlan fv_plan(const Mesh<Kokkos::HostSpace>& mesh) {
   p.cell_offsets.assign(no + 1, 0);
   p.volume.assign(no, 0);
   std::vector<std::int8_t> outward;  // per (cell, face): +1 where A_f leaves the cell
-  std::vector<Key> entry_key;        // per (cell, face): the face's key
+  std::vector<Offset> entry_key;     // per (cell, face): the face's class
   for (LO c = 0; c < owned; ++c) {
     const auto ci = static_cast<std::size_t>(c);
     // Every corner of a 2D cell in one plane z = const, as the edges' area
@@ -429,8 +405,10 @@ FvPlan fv_plan(const Mesh<Kokkos::HostSpace>& mesh) {
     Real volume = 0;
     const std::size_t first = p.cell_faces.size();
     for (int s = 0; s < sides_of(c); ++s) {
-      for (const Part& part : parts_of(c, s)) {
-        const LO f = index.at(part.key);
+      parts_of(c, s, [&](const Part& part) {
+        const LO f = index[static_cast<std::size_t>(part.klass)];
+        // Every face its cell sees was made, by it or by the cell across.
+        if (f < 0) throw std::out_of_range("soma::fv_plan: a cell's face was made by neither of its cells");
         const Face& face = faces[static_cast<std::size_t>(f)];
         Real dot = 0;
         for (int i = 0; i < 3; ++i) {
@@ -439,9 +417,9 @@ FvPlan fv_plan(const Mesh<Kokkos::HostSpace>& mesh) {
         }
         volume += part.sign * dot;
         p.cell_faces.push_back(f);
-        entry_key.push_back(part.key);
+        entry_key.push_back(part.klass);
         outward.push_back(static_cast<std::int8_t>(part.sign));
-      }
+      });
     }
     volume /= dim;
     const int turn = volume < 0 ? -1 : 1;

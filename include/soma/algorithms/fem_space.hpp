@@ -143,8 +143,10 @@ struct FemPlan {
 bool fem_supported(const Mesh<Kokkos::HostSpace>& mesh);
 
 /// Host only; the mesh supported. With hanging constraints (`hc`, from
-/// hanging_constraints), the constrained plan; it gathers.
-FemPlan fem_plan(const Mesh<Kokkos::HostSpace>& mesh, Assembly assembly, const HangingConstraints* hc = nullptr);
+/// hanging_constraints), the constrained plan; it gathers. `sides`, if
+/// given, is side_table(mesh).
+FemPlan fem_plan(const Mesh<Kokkos::HostSpace>& mesh, Assembly assembly, const HangingConstraints* hc = nullptr,
+                 const SideTable* sides = nullptr);
 
 /// The number of cells of the mesh whose Jacobian is not positive throughout.
 template <class MemSpace>
@@ -290,7 +292,7 @@ Real local_dot(LO rows, const View1<const Real, MemSpace>& x, const View1<const 
 template <class MemSpace>
 ExactSums<1> local_dot_exact(LO rows, const View1<const Real, MemSpace>& x, const View1<const Real, MemSpace>& y) {
   return reduce_exact<1, typename MemSpace::execution_space>(
-      "soma::FemSpace::dot_exact", 0, rows, KOKKOS_LAMBDA(const LO i, ExactSums<1>& acc) { acc.add(0, x(i) * y(i)); });
+      "soma::FemSpace::dot_exact", 0, rows, KOKKOS_LAMBDA(const LO i, const ExactAdder<1>& acc) { acc.add(0, x(i) * y(i)); });
 }
 
 }  // namespace detail
@@ -352,15 +354,17 @@ class FemSpace {
     // Hanging vertices: constrained by their births; any found by geometry
     // without one refused, as is a quad that triangles tile only in part.
     const HangingConstraints hc = hanging_constraints(comm, *host);
-    const detail::Nonconforming nc = detail::nonconforming(*host);
-    detail::SplitSides split = detail::split_sides(*host);
+    // Every side matched once, for every check below.
+    const detail::SideTable sides = detail::side_table(*host);
+    const detail::Nonconforming nc = detail::nonconforming(*host, sides);
+    detail::SplitSides split = detail::split_sides(*host, sides);
     LO unrecorded = 0;
     for (const LO v : nc.vertices) {
       unrecorded += std::binary_search(hc.vertex.begin(), hc.vertex.end(), v) ? 0 : 1;
     }
     constrained_ = comm.allreduce(static_cast<Real>(hc.vertex.size()), Op::max) > 0;
     if (constrained_) assembly_ = Assembly::gather;
-    detail::FemPlan p = detail::fem_plan(*host, assembly_, constrained_ ? &hc : nullptr);
+    detail::FemPlan p = detail::fem_plan(*host, assembly_, constrained_ ? &hc : nullptr, &sides);
     Real flags[7] = {p.fits ? Real{0} : Real{1},
                      static_cast<Real>(p.orphans),
                      p.fits ? static_cast<Real>(detail::bad_cells(view_)) : Real{0},
@@ -416,7 +420,7 @@ class FemSpace {
                                   Op::sum) > 0;
       split_ = detail::to_space<std::uint16_t, MemSpace>(split.code, "soma::FemSpace::split");
       // A side two triangles tile is between cells, not boundary.
-      if (composite_ && !constrained_) p.skin = detail::conforming_skin(*host);
+      if (composite_ && !constrained_) p.skin = detail::conforming_skin(*host, sides);
     }
     if (constrained_) {
       // Every cell around a hanging vertex a row takes is here (its owner's

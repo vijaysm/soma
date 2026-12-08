@@ -15,6 +15,7 @@
 
 #include <Kokkos_Core.hpp>
 
+#include "soma/algorithms/side_table.hpp"
 #include "soma/core/mesh.hpp"
 #include "soma/core/types.hpp"
 
@@ -59,6 +60,8 @@ CellGroups cell_groups(const Mesh<Kokkos::HostSpace>& mesh, LO rows, bool color,
 /// cell here has. On a ghosted mesh only the owned vertices' verdicts are the
 /// global ones: the far corners of the outer ghost cells look like skin.
 std::vector<std::uint8_t> skin(const Mesh<Kokkos::HostSpace>& mesh);
+/// As above, from the mesh's side_table.
+std::vector<std::uint8_t> skin(const Mesh<Kokkos::HostSpace>& mesh, const SideTable& sides);
 
 }  // namespace soma::detail
 
