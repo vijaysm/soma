@@ -8,7 +8,8 @@ All notable changes to SOMA are recorded here. The format follows
 ### Build
 
 - Continuous integration: the `build` workflow builds SOMA and runs the test suite on every pull request
-  and push to main, with MPI and HDF5 and without them (`.github/workflows/build.yml`, described in
+  and push to main, without MPI for now, with a serial HDF5 and without it; compilers, Kokkos and HDF5
+  come from conda-forge (`.github/workflows/build.yml` and `.github/ci/environment.yml`, described in
   `docs/developer/building-and-testing.md`).
 - The figure data program links on Linux: its sets summed counts as `long long`, which `Comm` does not
   instantiate where `std::int64_t` is `long`.

@@ -1,0 +1,20 @@
+# SPDX-License-Identifier: BSD-3-Clause
+# Copyright (c) 2022-2026, Vijay Mahadevan.
+
+# The conda environment of the CPU build and test workflow (.github/workflows/build.yml):
+# conda-forge compilers, a serial HDF5 1.14.6 and Kokkos 5.3.0 with OpenMP (the h* builds, not
+# the CUDA ones). For MPI later: mpich and hdf5=1.14.6=mpi_mpich_* in place of the nompi build.
+
+name: soma-ci
+channels:
+  - conda-forge
+dependencies:
+  - c-compiler
+  - cxx-compiler
+  - cmake>=3.24
+  - ninja
+  - ccache
+  - hdf5=1.14.6=nompi_*
+  - kokkos=5.3.0=h*
+  - gtest
+  - zlib
