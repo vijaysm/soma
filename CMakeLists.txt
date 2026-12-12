@@ -101,6 +101,9 @@ endif()
 if(SOMA_ENABLE_EGADS)
   include(SomaEgads)
 endif()
+# Directory of .egadslite models (box, cylinder, sphere_example, Nozzle_example, ...) for test_geom_egads and the
+# geometry figures; empty skips them.
+set(SOMA_EGADS_TEST_DIR "" CACHE PATH "Directory of EGADSlite models for test_geom_egads and the geometry figures")
 if(SOMA_ENABLE_PETSC)
   if(NOT SOMA_ENABLE_MPI)
     message(FATAL_ERROR "SOMA_ENABLE_PETSC needs SOMA_ENABLE_MPI")

@@ -23,8 +23,18 @@ soma::quality_smooth(comm, fine.mesh, o);
 soma::geom::snap(comm, fine.mesh, soma::geom::DeviceModel<Kokkos::HostSpace>(wing));  // back on the faces
 ```
 
-This page is both the user's guide and the design: what is built and tested now (phase 0), how it
-is meant to grow, and what is still open.
+```{figure} ../figures/img/geom-pipeline.svg
+:alt: Two rows of boxes. Top row, every rank holds the model: STEP, IGES or .egads files go through full EGADS once to an .egadslite stream; rank 0 reads it and broadcasts it; every rank builds a Model of flat arrays and a DeviceModel for the host, CUDA or SYCL. An arrow from the Model goes down to the second row, the mesh on the model: classify by coordinates, refine, complete from cells, snap, quality_smooth, with an arrow back from quality_smooth to snap.
+:width: 100%
+
+The pipeline. A CAD file is exported once by full EGADS; from then on each rank holds the same
+model (one broadcast) and every step on the mesh is collective, its result the same on any number
+of ranks.
+```
+
+This page is both the user's guide and the design: what is built and tested now, how it is meant
+to grow (CPU and MPI first, then one device, then several devices with MPI), and what is still
+open.
 
 ## Why EGADSlite, and what of it SOMA uses
 
@@ -55,6 +65,16 @@ EGADSlite (GUDA [3]) is not public; if it becomes so, it can sit behind the same
   sphere's poles, have none), faces (a surface, a sense and loops of edge uses, each with its
   pcurve where it has one) and bodies (lists of faces);
 - a tolerance for every node, edge and face (EGADS's own, for imported models).
+
+```{figure} ../figures/img/geom-cylinder-model.png
+:alt: Left, a cylinder shaded blue on its side and green on its top cap, with black circles at the rims, a dashed vertical seam line and two square nodes where the seam meets the rims. Middle, the side face's parameter rectangle, u from 0 to 2 pi and v from 0 to 2, its trimming loop drawn with arrows along the bottom, up the right seam, back along the top and down the left seam. Right, the top cap's loop in its (u, v): a circle of 48 points.
+:width: 100%
+
+`cylinder_model(1.5, 2)`: three faces, three edges, two nodes (a). The side's surface is periodic
+in u, so its one seam edge appears twice in its trimming loop, at u = 0 and u = 2π (b); the
+rim circles are one-node edges, and each cap's loop is its circle's pcurve, kept as a polygon of
+`trim_samples` points (c).
+```
 
 `Model` checks the parts (indices, sizes, knots, degrees up to `max_degree`, finite numbers) and
 derives the rest: each face's trimming loops as polygons in (u, v), the edges at each node and the
@@ -107,12 +127,31 @@ tolerance, else the nearest face. A cell lies on the face its corners' entities 
 nearest its centroid where they share more. Seams (an edge one face uses twice, where a periodic
 surface is cut) are not features: vertices on them are the face's, free to move across.
 
+```{figure} ../figures/img/geom-cylinder-classified.png
+:alt: Two views of a quad mesh of the cylinder. Left, cells coloured by model face, the side blue and the top cap green; black squares at the two nodes, orange circles along the rim circles, small blue dots elsewhere, including along the seam. Right, the same cells coloured by which of four ranks owns them.
+:width: 100%
+
+A quad mesh of the cylinder (16 cells around, 4 along, O-grid caps) classified on four ranks:
+cells on the side or a cap (a), vertices on the nodes, on the rim circles or on faces; the seam's
+vertices are the side's. The ranks' parts (b) change nothing: every vertex is classified the same,
+bit for bit, as on one rank.
+```
+
 After refinement coordinates are the wrong guide: the new vertex at a third of a chord of a curved
 rim lies in the cap's plane, nearer the cap than the rim. Refinement already gives cells their
 parent's `geom:face` and new vertices the default (-1, -1), so `complete` classifies those
 vertices from their cells instead: one face and not on the mesh's skin, that face; otherwise the
 nearest model edge that every one of those faces bounds. It needs a ghost layer through vertices on
 more than one rank, so that each owned vertex sees all its cells.
+
+```{figure} ../figures/img/geom-complete-snap.png
+:alt: Three top views of the same sector of the refined top cap near its rim, with the model's circle dotted. Left, vertices classified by coordinates: the new rim vertices, which sit on chords inside the circle, are marked as on a face. Middle, the same vertices completed from their cells are marked as on an edge. Right, after snapping they sit on the dotted circle.
+:width: 100%
+
+Refined into nine, the cap's new rim vertices sit on chords, inside the circle. Classified by
+their coordinates they lie on the cap (a), and snapping would keep the rim a polygon; `complete`
+puts them on the rim from their cells (b); `snap` then moves them onto the circle (c).
+```
 
 `snap` moves classified vertices onto their entities in the mesh's own memory space, Newton started
 from the vertex's parameters; every vertex (ghosts and shared copies too) from its own values, so
@@ -121,21 +160,43 @@ copies agree without communication. `fixed_vertices` holds the nodes and edges f
 
 ## Verification
 
-Four test programs, each run at 1 to 8 ranks where it is parallel:
+The tests come in stages, each on a build that the one before has passed: on the CPU, on one
+rank and then on several (`test_geom_model`, `test_geom_parallel`, `test_geom_egads`); then on one
+device; then on several devices, one per rank (`test_geom_device`, built only where Kokkos has a GPU
+backend, at 1, 2 and 4 ranks).
 
 | Test | What it checks |
 | --- | --- |
-| `test_geom_model` | every kind against closed forms; identities that hold exactly (an extruded circle is the cylinder, a revolved slant the cone, an offset sphere the larger sphere, the rational arcs circles); derivatives against central differences; principal curvatures of the sphere, cylinder, plane and torus; projections onto closed-form foot points to 1e-14 of the radius; trimming; bytes; refusals; the same evaluations and projections in the default execution space |
-| `test_geom_parallel` | replication from any rank; box, cylinder and cubed-sphere meshes classified, refined, completed and snapped, the same gid for gid and bit for bit on 1, 2, 3, 4, 5, 7 and 8 ranks; refined rims on their circles; the sphere model's snap against `refine_quads`'s own radial projection; snapping in the default space against the host; smoothing that holds the edges; models carried by the mesh |
+| `test_geom_model` | every kind against closed forms; identities that hold exactly (an extruded circle is the cylinder, a revolved slant the cone, an offset sphere the larger sphere, the rational arcs circles); derivatives against central differences; principal curvatures of the sphere, cylinder, plane and torus; projections onto closed-form foot points to 1e-14 of the radius; trimming; bytes; refusals |
+| `test_geom_parallel` | replication from any rank; box, cylinder and cubed-sphere meshes classified, refined, completed and snapped, the same gid for gid and bit for bit on 1, 2, 3, 4, 5, 7 and 8 ranks; refined rims on their circles; the sphere model's snap against `refine_quads`'s own radial projection; smoothing that holds the edges; models carried by the mesh |
 | `test_geom_egads` | nine EGADSlite models (box, cylinders, a sphere with poles, a cone with an apex, a nozzle of B-splines, tori and cones, a 64-face part, multi-body assemblies) against EGADSlite's own evaluation (points and five derivatives); projections; EGADS's tessellations of seven of them (23,004 vertices) classified exactly as EGADS placed each vertex; those tessellations refined twice, completed and snapped, every vertex on its entity as EGADSlite evaluates it, inside its face by EGADSlite's own test, the same on 1 to 4 ranks |
+| `test_geom_device` | every kind's evaluation and projection in the default execution space against the host (one device), and a distributed mesh snapped on the devices against the host (several) |
+
+```{figure} ../figures/img/geom-egads-models.png
+:alt: Two shaded CAD parts drawn as triangle meshes. Left, a nozzle whose faces are coloured by surface kind, planes grey, cones orange, tori green and B-spline surfaces pink, with the model's edges in black. Right, a part of 64 faces, mostly tori, with its edges in black.
+:width: 100%
+
+Two of the EGADSlite models, each EGADS's tessellation classified, refined once, completed and
+snapped on four ranks; faces coloured by the kind of their surface, the model's edges in black.
+Every vertex lies on its face or edge as EGADSlite evaluates it.
+```
+
+```{figure} ../figures/img/geom-egads-agreement.svg
+:alt: A strip chart on a log scale. For each of nine models, points for each face and each edge give the largest relative difference between SOMA's evaluation and EGADSlite's. All lie between about 1e-17 and 1e-13, below the dashed test bound at 1e-11; many sit near double epsilon, and open markers at the bottom count entities where the two agree exactly.
+:width: 85%
+
+SOMA's own evaluators against EGADSlite's: for each face (9 x 9 points, the point and its five
+derivatives) and each edge (17 points, the point and two derivatives), the largest difference
+relative to 1 + |EGADSlite's value|. Open markers count entities where the two agree to the bit.
+```
 
 Where the test models come from: the `.egadslite` files of the PETSc distribution of EGADS
 (github.com/bldenton/EGADSlite, `examples/`); point `SOMA_EGADS_TEST_DIR` at them.
 
-Not yet verified: runs on a GPU (CUDA on Perlmutter, SYCL on Aurora). The device tests compare the
-default execution space with the host, bit for bit on host backends and within 1e-10 on a GPU
-(whose `sin`, `cos` and `sqrt` need not round as the host's library does); they have run only on
-OpenMP so far. ESP's own spelling of EGADSlite (`EG_` names) builds through the same code but has
+Not yet verified: the device stages (CUDA on Perlmutter, SYCL on Aurora). `test_geom_device`
+compares the default execution space with the host within 1e-10 (a GPU's `sin`, `cos` and `sqrt`
+need not round as the host's library does); it has not run yet. Every kernel already takes a
+`ModelView` of plain arrays, so the device stages test code that the CPU stage has run. ESP's own spelling of EGADSlite (`EG_` names) builds through the same code but has
 not been built here; PETSc's (`EGlite_`) has.
 
 ## Limits now
@@ -148,17 +209,25 @@ not been built here; PETSc's (`EGlite_`) has.
 - B-splines up to degree `max_degree` (15); multi-segment Bezier geometry is refused.
 - `complete` is for surface meshes (dimension 2); volume meshes need their boundary faces
   classified, which SOMA derives rather than stores.
-- `soma::egadslite` is not yet in the installed package config: a consumer of an installed
-  `SOMA_ENABLE_EGADS` build links EGADSlite itself.
 
 ## Plan
+
+The order of the work, each stage on the tests of the one before:
+
+| Stage | Where | Tests |
+| --- | --- | --- |
+| 1 | CPU, one rank, then MPI (now) | `test_geom_model`, `test_geom_parallel` (1 to 8 ranks), `test_geom_egads` (1 to 4) |
+| 2 | one device (an A100 on Perlmutter, a PVC tile on Aurora) | stage 1 on the GPU build, and `test_geom_device.np1` |
+| 3 | several devices, one per rank | `test_geom_device.np2` and `.np4`, then stage 1's parallel tests on the GPU build |
+
+Then the features:
 
 1. **Phase 1, the host pipeline on real cases.** `quality_smooth` moving face vertices in (u, v)
    (or reprojecting each trial step), instead of smoothing then snapping; `geom:` fields and
    `soma:brep` through SOMA files and somaview; refinement passing a new vertex's parents to field
    rules, so that `complete` needs no ghost layer; size fields from curvature
    (h = sqrt(8 r delta) for a chordal deviation delta).
-2. **Phase 2, the device pipeline.** Classification by a bounding volume hierarchy of entity
+2. **Phase 2, the device pipeline** (after stage 3). Classification by a bounding volume hierarchy of entity
    boxes (ArborX where enabled) in kernels; `complete` in kernels; vertices whose projection fails
    (status 2) gathered to the host and retried there with more seeds or EGADSlite's own inverse
    evaluation; scaling runs on Perlmutter and Aurora with the CONUS-scale meshes.

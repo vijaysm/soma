@@ -131,9 +131,11 @@ soma_add_test(test_laplacian SOURCES unit/test_laplacian.cpp RANKS 1 2 3 4 5 7 8
 soma_add_test(test_quality_smooth SOURCES unit/test_quality_smooth.cpp RANKS 1 2 3 4 5 7 8)
 soma_add_test(test_geom_model SOURCES unit/test_geom_model.cpp)
 soma_add_test(test_geom_parallel SOURCES unit/test_geom_parallel.cpp RANKS 1 2 3 4 5 7 8)
+if(SOMA_KOKKOS_HAS_GPU)
+  # The device against the host: one rank, one device; then several of each.
+  soma_add_test(test_geom_device SOURCES unit/test_geom_device.cpp RANKS 1 2 4)
+endif()
 if(SOMA_ENABLE_EGADS)
-  # Directory of .egadslite models (box, cylinder, sphere_example, Nozzle_example, ...); empty skips them.
-  set(SOMA_EGADS_TEST_DIR "" CACHE PATH "Directory of EGADSlite models for test_geom_egads")
   soma_add_test(test_geom_egads SOURCES unit/test_geom_egads.cpp RANKS 1 2 3 4 LIBS soma::egadslite)
   target_compile_definitions(test_geom_egads PRIVATE SOMA_EGADS_TEST_DIR="${SOMA_EGADS_TEST_DIR}")
   foreach(np 1 2 3 4)

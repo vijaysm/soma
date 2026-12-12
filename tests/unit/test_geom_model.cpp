@@ -5,8 +5,8 @@
 // identities that hold exactly (an extruded circle is a cylinder, an offset
 // sphere a sphere, a rational quadratic arc a circle), derivatives against
 // central differences, curvatures, inverse evaluation against closed-form
-// foot points, trimming, the models' bytes, refusals; and the same
-// evaluations in the default execution space against the host's.
+// foot points, trimming, the models' bytes and refusals. On the host: the
+// device's checks are test_geom_device's.
 
 #include <algorithm>
 #include <array>
@@ -28,14 +28,12 @@
 #include "soma/geom/shapes.hpp"
 
 using soma::Real;
-using soma::View2;
 using namespace soma::geom;
 
 namespace {
 
 constexpr Real pi = std::numbers::pi;
 const Real nan_ = std::numeric_limits<Real>::quiet_NaN();
-using Device = Kokkos::DefaultExecutionSpace::memory_space;
 
 Real dist(const Vec3& a, const Vec3& b) { return norm(a - b); }
 
@@ -393,97 +391,4 @@ TEST(GeomModel, BadPartsAreRefused) {
   EXPECT_THROW((void)Model(q), std::invalid_argument);
   EXPECT_THROW((void)sphere_model(-1), std::invalid_argument);
   EXPECT_THROW((void)box_model({0, 0, 0}, {1, 0, 1}), std::invalid_argument);
-}
-
-// ---------------------------------------------------------------------------
-// The same evaluations in the default execution space.
-
-namespace {
-
-// Per sample i: the point and five derivatives of surface s at (u_i, v_i),
-// then the projection of p_i onto face f from seeds: 18 + 5 reals.
-template <class M>
-void evaluate_batch(const ModelView<M>& g, std::int32_t s, std::int32_t f, const View2<Real, M>& in,
-                    const View2<Real, M>& out) {
-  using Exec = typename M::execution_space;
-  Kokkos::parallel_for(
-      "test_geom.batch", Kokkos::RangePolicy<Exec>(0, static_cast<int>(in.extent(0))), KOKKOS_LAMBDA(const int i) {
-        const SurfacePoint sp = surface_point(g, s, in(i, 0), in(i, 1));
-        const Vec3 all[6] = {sp.x, sp.su, sp.sv, sp.suu, sp.suv, sp.svv};
-        for (int k = 0; k < 6; ++k) {
-          out(i, 3 * k) = all[k].x;
-          out(i, 3 * k + 1) = all[k].y;
-          out(i, 3 * k + 2) = all[k].z;
-        }
-        const Real guess[2] = {Kokkos::Experimental::quiet_NaN<Real>::value, 0};
-        const Projection q = project_face(g, f, Vec3{in(i, 2), in(i, 3), in(i, 4)}, guess);
-        out(i, 18) = q.t[0];
-        out(i, 19) = q.t[1];
-        out(i, 20) = q.x.x;
-        out(i, 21) = q.x.y;
-        out(i, 22) = q.x.z;
-      });
-  Kokkos::fence();
-}
-
-void compare_spaces(const Model& model, std::int32_t s, std::int32_t f) {
-  constexpr int n = 257;
-  View2<Real, Kokkos::HostSpace> in("in", n, 5), host_out("host", n, 23);
-  const auto& p = model.parts();
-  const Real* r = p.face_range.data() + 4 * f;
-  for (int i = 0; i < n; ++i) {
-    in(i, 0) = r[0] + (r[1] - r[0]) * std::fmod(0.618 * i, 1.0);
-    in(i, 1) = r[2] + (r[3] - r[2]) * std::fmod(0.414 * i, 1.0);
-    const auto& b = model.derived().box;
-    for (int k = 0; k < 3; ++k) {
-      in(i, 2 + k) = b[static_cast<std::size_t>(k)] +
-                     (b[static_cast<std::size_t>(k) + 3] - b[static_cast<std::size_t>(k)]) * std::fmod(0.37 * (i + 7 * k), 1.0);
-    }
-  }
-  evaluate_batch(host_view(model), s, f, in, host_out);
-  const DeviceModel<Device> dm(model);
-  const auto din = soma::detail::mirror_and_copy<Device>(in);
-  View2<Real, Device> dout("device", n, 23);
-  evaluate_batch(dm.view(), s, f, din, dout);
-  const auto back = soma::detail::mirror_and_copy<Kokkos::HostSpace>(dout);
-  // The same code: bit for bit on a host backend; on a GPU within rounding
-  // (its sin, cos and sqrt need not round as the host's library does, even
-  // in a SOMA_REPRODUCIBLE build).
-  const bool same = Kokkos::SpaceAccessibility<Kokkos::HostSpace, Device>::accessible;
-  Real worst = 0;
-  for (int i = 0; i < n; ++i) {
-    for (int k = 0; k < 23; ++k) {
-      if (same) {
-        EXPECT_EQ(back(i, k), host_out(i, k)) << "sample " << i << " value " << k;
-      } else {
-        worst = std::max(worst, std::abs(back(i, k) - host_out(i, k)) / (1 + std::abs(host_out(i, k))));
-      }
-    }
-  }
-  EXPECT_LT(worst, 1e-10);
-}
-
-}  // namespace
-
-TEST(GeomDevice, EvaluationAndProjectionMatchTheHost) {
-  for (const bool rational : {false, true}) {
-    const Model sphere = sphere_model(kR, {.center = kC, .rational = rational});
-    compare_spaces(sphere, sphere.parts().face_surface[0], 0);
-    const Model cyl = cylinder_model(kR, kH, {.center = kC, .rational = rational});
-    for (std::int32_t f = 0; f < 3; ++f) compare_spaces(cyl, cyl.parts().face_surface[static_cast<std::size_t>(f)], f);
-  }
-  // The other surface kinds, each as a face trimmed to the unit square in (u, v).
-  const Fixture fx;
-  for (const std::int32_t s : {fx.r.torus, fx.r.cone, fx.r.revolved_slant, fx.r.bspline_patch, fx.r.offset_sphere}) {
-    ModelParts p = fx.r.p;
-    const std::int32_t pc = p.add_geometry(Kind::line, 2, {}, std::array<Real, 4>{0, 0, 1, 0}, {0, 1, 0, 0}, 0);
-    const std::int32_t pd = p.add_geometry(Kind::line, 2, {}, std::array<Real, 4>{1, 0, 0, 1}, {0, 1, 0, 0}, 0);
-    const std::int32_t pe = p.add_geometry(Kind::line, 2, {}, std::array<Real, 4>{1, 1, -1, 0}, {0, 1, 0, 0}, 0);
-    const std::int32_t pf = p.add_geometry(Kind::line, 2, {}, std::array<Real, 4>{0, 1, 0, -1}, {0, 1, 0, 0}, 0);
-    const std::int32_t n = p.add_node({0, 0, 0});
-    const std::int32_t e = p.add_edge(-1, n, n, 0, 1);
-    p.add_face(s, 1, {0, 1, 0, 1}, {{{e, 1, pc}, {e, 1, pd}, {e, 1, pe}, {e, 1, pf}}});
-    const Model m(p);
-    compare_spaces(m, s, 0);
-  }
 }

@@ -4,8 +4,8 @@
 // soma::geom on any number of ranks: a model replicated from one rank; box,
 // cylinder and sphere surface meshes classified, refined, completed from
 // their cells and snapped back onto the model, the same gid for gid and bit
-// for bit as on one rank; snapping in the default execution space as on the
-// host; smoothing with the model's edges held; a model kept with its mesh.
+// for bit as on one rank; smoothing with the model's edges held; a model kept
+// with its mesh. All on the host: the device's checks are test_geom_device's.
 
 #include <algorithm>
 #include <array>
@@ -47,7 +47,6 @@ using refine_meshes::point;
 
 namespace {
 
-using Device = Kokkos::DefaultExecutionSpace::memory_space;
 constexpr Real kR = 1.5, kH = 2.0;
 constexpr int kNu = 16, kNv = 4, kRings = 2;
 
@@ -271,38 +270,6 @@ TEST(GeomParallel, TheSphereModelSnapsAsTheSphereRadiusProjects) {
   EXPECT_LT(c.allreduce(worst, soma::Op::max), 1e-15 * r);
 }
 
-TEST(GeomParallel, SnappingInTheDefaultSpaceMatchesTheHost) {
-  const Comm& c = world();
-  const Model cyl = cylinder_model(kR, kH, {.rational = true});
-  const Cells cells = geom_meshes::cylinder_surface(kR, kH, kNu, kNv, kRings);
-  HostMesh mesh = build(c, cells, 1);
-  classify(c, mesh, cyl);
-  HostMesh fine = soma::refine_quads(c, mesh, all_marked(mesh)).mesh;
-  if (c.size() > 1) fine.add_ghosts(c, soma::GhostOptions{1, 0});
-  complete(c, fine, cyl);
-  soma::TransferOptions o;
-  o.fields = {std::string(entity_field), std::string(param_field)};
-  auto dev = fine.mirror<Device>(o);
-  const SnapReport on_host = snap(c, fine, DeviceModel<Kokkos::HostSpace>(cyl));
-  const SnapReport on_device = snap(c, dev, DeviceModel<Device>(cyl));
-  EXPECT_EQ(on_device.failed, 0);
-  EXPECT_EQ(on_device.snapped, on_host.snapped);
-  const HostMesh back = dev.mirror<Kokkos::HostSpace>(o);
-  const bool same = Kokkos::SpaceAccessibility<Kokkos::HostSpace, Device>::accessible;
-  Real worst = 0;
-  for (LO v = 0; v < fine.count(0); ++v) {
-    const auto a = point(fine, v), b = point(back, v);
-    for (std::size_t k = 0; k < 3; ++k) {
-      if (same) {
-        EXPECT_EQ(bits(a[k]), bits(b[k]));
-      } else {
-        worst = std::max(worst, std::abs(a[k] - b[k]));
-      }
-    }
-  }
-  EXPECT_LT(c.allreduce(worst, soma::Op::max), 1e-13 * kR);
-}
-
 // Smoothing in each vertex's tangent plane, the model's edges held, leaves
 // face vertices off a curved face; snapping puts them back, and the edges'
 // vertices never moved.
@@ -343,8 +310,8 @@ TEST(GeomParallel, AModelTravelsWithItsMesh) {
   const auto back = attached(copy.values());
   ASSERT_TRUE(back.has_value());
   EXPECT_EQ(digest(*back), digest(cyl));
-  const auto dev = mesh.mirror<Device>();
-  EXPECT_EQ(digest(*attached(dev.values())), digest(cyl));
+  const auto mirrored = mesh.mirror<Kokkos::HostSpace>();
+  EXPECT_EQ(digest(*attached(mirrored.values())), digest(cyl));
 }
 
 TEST(GeomParallel, RefusalsAreCollective) {

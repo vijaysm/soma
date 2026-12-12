@@ -27,7 +27,7 @@ is turned on but whose dependency cannot be found is a configure error.
 | `SOMA_ENABLE_KOKKOSKERNELS` | `OFF` | KokkosSparse views of SOMA matrices. Needs an installed Kokkos, the one KokkosKernels was built with. |
 | `SOMA_ENABLE_PETSC` | `OFF` | PETSc matrices and vectors from SOMA's. Needs `SOMA_ENABLE_MPI` and PETSc 3.19 or newer with real double scalars. |
 | `SOMA_ENABLE_ARBORX` | `OFF` | ArborX's bounding volume hierarchy as the remap's search. Needs an installed Kokkos, the one ArborX was built with. |
-| `SOMA_ENABLE_EGADS` | `OFF` | CAD models through EGADSlite (`soma/geom/egads.hpp`), read-only and without OpenCASCADE. Set `EGADS_ROOT` to a directory with `include/` and `lib/`; either ESP's own EGADSlite or PETSc's copy (`egads_lite.h`). `SOMA_EGADS_TEST_DIR` names a directory of `.egadslite` models for `test_geom_egads`. |
+| `SOMA_ENABLE_EGADS` | `OFF` | CAD models through EGADSlite (`soma/geom/egads.hpp`), read-only and without OpenCASCADE. Set `EGADS_ROOT` to a directory with `include/` and `lib/`; either ESP's own EGADSlite or PETSc's copy (`egads_lite.h`). `SOMA_EGADS_TEST_DIR` names a directory of `.egadslite` models for `test_geom_egads` and the geometry figures. An installed SOMA built with it finds the same EGADSlite library again for its consumers. |
 
 ## Types, checks and installation
 
