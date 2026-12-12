@@ -17,6 +17,7 @@
 #cmakedefine01 SOMA_ENABLE_KOKKOSKERNELS
 #cmakedefine01 SOMA_ENABLE_PETSC
 #cmakedefine01 SOMA_ENABLE_ARBORX
+#cmakedefine01 SOMA_ENABLE_EGADS
 
 // Whether device buffers may be passed to MPI (SOMA_GPU_AWARE_MPI). Recorded
 // only: no exchange reads it yet, and messages are staged through host memory.

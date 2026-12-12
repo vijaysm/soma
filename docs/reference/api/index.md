@@ -124,6 +124,19 @@ algorithms/remap
 algorithms/sample
 ```
 
+## `soma/geom`
+
+```{toctree}
+:maxdepth: 1
+
+geom/classify
+geom/egads
+geom/eval
+geom/model
+geom/model_view
+geom/shapes
+```
+
 ## `soma/sem`
 
 ```{toctree}
