@@ -69,7 +69,7 @@ if(SOMA_ENABLE_TESTS)
         set(np 7)
       endif()
       add_test(NAME swe_atm.unwritable_${kind} COMMAND ${MPIEXEC_EXECUTABLE} ${MPIEXEC_NUMPROC_FLAG} ${np}
-        $<TARGET_FILE:swe_atm> --case w5 --ne 1 --days 0.01 ${output})
+        ${MPIEXEC_PREFLAGS} $<TARGET_FILE:swe_atm> ${MPIEXEC_POSTFLAGS} --case w5 --ne 1 --days 0.01 ${output})
       set_tests_properties(swe_atm.unwritable_${kind} PROPERTIES TIMEOUT 30 PROCESSORS ${np}
         ENVIRONMENT "OMP_NUM_THREADS=1" PASS_REGULAR_EXPRESSION "cannot write|cannot open|No such file")
     endforeach()

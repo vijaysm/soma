@@ -172,6 +172,37 @@ configures, builds and runs the application in `examples/app/` against it (see
 `example_*` and `soma_convert.*` run the example programs and `soma-convert` on bundled meshes
 and check their printed results; see [examples](../getting-started/examples.md).
 
+## Continuous integration
+
+Two workflows run on GitHub. `docs` (`.github/workflows/wiki.yml`) builds the documentation and
+checks the reference and the figures; it compiles nothing. `build`
+(`.github/workflows/build.yml`) builds SOMA and runs this test suite on every pull request and
+every push to main, on Ubuntu 24.04 in two configurations:
+
+| Job | Options | Runs |
+| --- | --- | --- |
+| `cpu (mpi)` | `SOMA_ENABLE_MPI`, `SOMA_ENABLE_HDF5`, `SOMA_ENABLE_EXAMPLES`, `SOMA_ENABLE_DOC_FIGURES` | every test, MPI runs at 1 to 8 ranks with `--oversubscribe`, the packaging tests and the figure sets |
+| `cpu (serial)` | neither MPI nor HDF5 | every test, each GoogleTest case on its own |
+
+Both use Kokkos 5.1.0 with the OpenMP and Serial backends, one host thread per process
+(`OMP_NUM_THREADS=1`; the thread-comparison tests set their own), and the default
+`RelWithDebInfo` build. `.github/ci/build-deps.sh` builds Kokkos and a parallel HDF5 1.14.6 with
+deflate (Ubuntu's HDF5 is 1.10), each archive checked against the SHA-256 its project publishes;
+the workflow caches them until the script changes, and keeps object files between runs with
+ccache. To run the `cpu (mpi)` job by hand:
+
+```bash
+.github/ci/build-deps.sh ~/soma-deps
+cmake -S . -B build -G Ninja -DCMAKE_PREFIX_PATH=~/soma-deps/kokkos -DHDF5_ROOT=~/soma-deps/hdf5 \
+  -DSOMA_ENABLE_TESTS=ON -DMPIEXEC_PREFLAGS=--oversubscribe \
+  -DSOMA_ENABLE_MPI=ON -DSOMA_ENABLE_HDF5=ON -DSOMA_ENABLE_EXAMPLES=ON -DSOMA_ENABLE_DOC_FIGURES=ON
+cmake --build build -j
+OMP_NUM_THREADS=1 ctest --test-dir build --output-on-failure -j "$(nproc)"
+```
+
+No job uses a GPU: builds for the [GPU backends](../getting-started/installation.md) are
+tested by hand on machines that have one.
+
 ## Other build configurations
 
 - `SOMA_DEBUG=ON` turns on device-side bounds and contract checks (for example, a kernel reading

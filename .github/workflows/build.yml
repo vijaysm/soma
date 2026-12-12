@@ -1,0 +1,105 @@
+# SPDX-License-Identifier: BSD-3-Clause
+# Copyright (c) 2022-2026, Vijay Mahadevan.
+
+# Builds SOMA on the CPU and runs its test suite, on every pull request and
+# every push to main. Two configurations:
+#
+#   mpi     Kokkos OpenMP, Open MPI, a parallel HDF5 1.14, the examples and the
+#           figure data program: every test, ranks 1 to 8 included (Open MPI
+#           oversubscribes the runner's cores).
+#   serial  Kokkos OpenMP without MPI or HDF5: the Comm seam's serial side and
+#           the guards of the I/O that needs HDF5.
+#
+# Kokkos and HDF5 are built by .github/ci/build-deps.sh, which checks each
+# source archive's SHA-256, and cached until that script changes; ccache keeps
+# the object files between runs. GPU builds (stage 2 and 3 of the geometry
+# tests, say) need GPU runners and are not here.
+
+name: build
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  cpu:
+    name: cpu (${{ matrix.config }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 150
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - config: mpi
+            options: >-
+              -DSOMA_ENABLE_MPI=ON -DSOMA_ENABLE_HDF5=ON -DSOMA_ENABLE_EXAMPLES=ON
+              -DSOMA_ENABLE_DOC_FIGURES=ON -DHDF5_ROOT="$DEPS/hdf5" -DMPIEXEC_PREFLAGS=--oversubscribe
+          - config: serial
+            options: -DSOMA_ENABLE_MPI=OFF -DSOMA_ENABLE_HDF5=OFF
+    env:
+      CCACHE_DIR: ${{ github.workspace }}/.ccache
+      CCACHE_MAXSIZE: 2G
+      # One host thread per process, so that eight ranks on four cores keep
+      # within the tests' 60 s; the thread comparison tests set their own.
+      OMP_NUM_THREADS: "1"
+      OMP_PROC_BIND: "false"
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install compilers, Open MPI and GoogleTest
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            ninja-build ccache libopenmpi-dev openmpi-bin libgtest-dev zlib1g-dev
+          echo "DEPS=$HOME/soma-deps" >> "$GITHUB_ENV"
+
+      - name: Restore Kokkos and HDF5
+        id: deps
+        uses: actions/cache@v4
+        with:
+          path: ~/soma-deps
+          key: deps-ubuntu-24.04-${{ hashFiles('.github/ci/build-deps.sh') }}
+
+      - name: Build Kokkos and HDF5
+        if: steps.deps.outputs.cache-hit != 'true'
+        run: .github/ci/build-deps.sh "$DEPS" "$(nproc)"
+
+      - name: Restore ccache
+        uses: actions/cache@v4
+        with:
+          path: .ccache
+          key: ccache-${{ matrix.config }}-${{ github.sha }}
+          restore-keys: ccache-${{ matrix.config }}-
+
+      - name: Configure
+        run: |
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo \
+            -DCMAKE_CXX_COMPILER_LAUNCHER=ccache -DCMAKE_C_COMPILER_LAUNCHER=ccache \
+            -DCMAKE_PREFIX_PATH="$DEPS/kokkos" -DSOMA_ENABLE_TESTS=ON \
+            ${{ matrix.options }}
+
+      - name: Build
+        run: |
+          ccache --zero-stats
+          cmake --build build -j "$(nproc)"
+          ccache --show-stats
+
+      - name: Test
+        run: ctest --test-dir build --output-on-failure -j "$(nproc)" --timeout 600
+
+      - name: Keep the test log
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ctest-log-${{ matrix.config }}
+          path: build/Testing/Temporary/LastTest.log
+          if-no-files-found: ignore

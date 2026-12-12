@@ -5,6 +5,16 @@ All notable changes to SOMA are recorded here. The format follows
 
 ## [Unreleased]
 
+### Build
+
+- Continuous integration: the `build` workflow builds SOMA and runs the test suite on every pull request
+  and push to main, with MPI and HDF5 and without them (`.github/workflows/build.yml`, described in
+  `docs/developer/building-and-testing.md`).
+- The figure data program links on Linux: its sets summed counts as `long long`, which `Comm` does not
+  instantiate where `std::int64_t` is `long`.
+- The `soma-convert`, Fortran stop and `swe_atm` unwritable output tests pass `MPIEXEC_PREFLAGS` and
+  `MPIEXEC_POSTFLAGS` to the launcher, as every other MPI test does (`--oversubscribe` reached none of them).
+
 ### Core and I/O
 
 - `MeshGeometry`: the surface a mesh of dimension 2 is on (a sphere, or none but its elements' own), as the

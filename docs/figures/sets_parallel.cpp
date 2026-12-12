@@ -76,7 +76,7 @@ void set_parts(const soma::Comm& comm, const fs::path& out) {
   const double rank = comm.rank();
   put_cells(mesh, "rank", [&](soma::LO) { return rank; });
   soma::write_file(comm, mesh, (out / "parts.vtk").string(), {.vtk_fields = std::vector<std::string>{"rank"}});
-  const long long owned = mesh.segment_table(dim).owned_end;
+  const std::int64_t owned = mesh.segment_table(dim).owned_end;
   require(comm.allreduce(owned, soma::Op::sum) == 256, "parts: 256 cells over the ranks");
   require(comm.allreduce(owned, soma::Op::min) > 0, "parts: every rank owns cells");
 
@@ -117,7 +117,7 @@ void set_parts(const soma::Comm& comm, const fs::path& out) {
   }
   js << "]}";
   // Every vertex shared between ranks is owned (shared) on one and a copy on the others.
-  const long long shared = static_cast<long long>(kinds[1]), copies = static_cast<long long>(kinds[2]);
+  const std::int64_t shared = static_cast<std::int64_t>(kinds[1]), copies = static_cast<std::int64_t>(kinds[2]);
   require(comm.allreduce(shared, soma::Op::sum) > 0 && comm.allreduce(copies, soma::Op::sum) > 0,
           "parts: shared vertices and their copies");
   // Rank 2, the one the figures show, holds every kind of vertex.
@@ -213,7 +213,7 @@ void set_merge(const soma::Comm& comm, const fs::path& out) {
   write_rank_json(out / ("merge-" + rank + "-before.json"), merge_snapshot(comm, mesh));
   (void)soma::merge_mesh(comm, mesh);
   const soma::SegmentTable& t = mesh.segment_table(0);
-  const long long shared = t.owned_end - t.interior_end, copies = t.shared_end - t.owned_end;
+  const std::int64_t shared = t.owned_end - t.interior_end, copies = t.shared_end - t.owned_end;
   require(comm.allreduce(shared, soma::Op::sum) == 4 && comm.allreduce(copies, soma::Op::sum) == 4,
           "merge: the four vertices on x = 3 become one each, owned on one rank and copied on the other");
   require((r == 0 ? shared : copies) == 4, "merge: rank 0, the lowest, owns them");

@@ -6,6 +6,7 @@
 
 #include <array>
 #include <cmath>
+#include <cstdint>
 #include <fstream>
 #include <sstream>
 #include <string>
@@ -165,7 +166,7 @@ void set_segments(const soma::Comm& comm, const fs::path& out) {
   f << js.str() << "\n";
   require(static_cast<bool>(f), "segments: cannot write");
   const soma::SegmentTable& cells = mesh.segment_table(mesh.dim());
-  const auto ghost_cells = static_cast<long long>(cells.count - cells.shared_end);
+  const auto ghost_cells = static_cast<std::int64_t>(cells.count - cells.shared_end);
   require(comm.allreduce(ghost_cells, soma::Op::sum) > 0, "segments: some rank holds ghost cells");
 }
 
