@@ -76,7 +76,8 @@ const figures::Sets& sets() {
   static const figures::Sets all = [] {
     figures::Sets s;
     for (void (*add)(figures::Sets&) :
-         {figures::add_concept_sets, figures::add_parallel_sets, figures::add_algorithm_sets}) {
+         {figures::add_concept_sets, figures::add_parallel_sets, figures::add_algorithm_sets,
+          figures::add_geometry_sets}) {
       figures::Sets area;
       add(area);
       for (auto& [name, set] : area) {

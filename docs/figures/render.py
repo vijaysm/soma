@@ -25,6 +25,7 @@ sys.dont_write_bytecode = True
 
 import figures_algorithms  # noqa: E402,F401  (each module registers its figures)
 import figures_concepts  # noqa: E402,F401
+import figures_geom  # noqa: E402,F401
 import figures_parallel  # noqa: E402,F401
 from figlib import FIGURES  # noqa: E402
 

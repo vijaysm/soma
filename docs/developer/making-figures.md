@@ -15,6 +15,9 @@ Diagrams of the design are Mermaid diagrams written in the pages themselves.
   `PVPYTHON` to choose another.
 - An MPI launcher: the build's `MPIEXEC_EXECUTABLE`, or `MPIEXEC`.
 - bash 4 or newer.
+- For the geometry figures' `geomegads` set: `-DSOMA_ENABLE_EGADS=ON` and `SOMA_EGADS_TEST_DIR`
+  naming the EGADSlite models (see [CAD models](../geometry/cad-models.md)). The geometry figures
+  are drawn by matplotlib alone, so `PVPYTHON=python3` will do for them.
 
 ## Making them
 
@@ -42,7 +45,7 @@ With tests on, ctest makes every data set (`doc_figures.<set>`) and checks that
 ## Adding a figure
 
 1. **The data.** Add a set to the file of its area, `docs/figures/sets_<area>.cpp` (`concepts`,
-   `parallel` or `algorithms`; the helpers they share are in `figure_data.hpp`): a function
+   `parallel`, `algorithms` or `geom`; the helpers they share are in `figure_data.hpp`): a function
    writing VTK files (meshes, with the fields the figure colours by, through `soma::write_file`)
    or JSON tables into its directory, registered in that file's `add_<area>_sets` with its rank
    count. A set's name is lowercase letters only. Check what the figure is about in the set

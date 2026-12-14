@@ -89,6 +89,13 @@ algorithms/refinement
 
 ```{toctree}
 :maxdepth: 2
+:caption: Geometry
+
+geometry/cad-models
+```
+
+```{toctree}
+:maxdepth: 2
 :caption: Adaptive mesh refinement
 
 amr/block-amr

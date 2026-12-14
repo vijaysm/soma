@@ -27,6 +27,7 @@ is turned on but whose dependency cannot be found is a configure error.
 | `SOMA_ENABLE_KOKKOSKERNELS` | `OFF` | KokkosSparse views of SOMA matrices. Needs an installed Kokkos, the one KokkosKernels was built with. |
 | `SOMA_ENABLE_PETSC` | `OFF` | PETSc matrices and vectors from SOMA's. Needs `SOMA_ENABLE_MPI` and PETSc 3.19 or newer with real double scalars. |
 | `SOMA_ENABLE_ARBORX` | `OFF` | ArborX's bounding volume hierarchy as the remap's search. Needs an installed Kokkos, the one ArborX was built with. |
+| `SOMA_ENABLE_EGADS` | `OFF` | CAD models through EGADSlite (`soma/geom/egads.hpp`), read-only and without OpenCASCADE. Set `EGADS_ROOT` to a directory with `include/` and `lib/`; either ESP's own EGADSlite or PETSc's copy (`egads_lite.h`). `SOMA_EGADS_TEST_DIR` names a directory of `.egadslite` models for `test_geom_egads` and the geometry figures. An installed SOMA built with it finds the same EGADSlite library again for its consumers. |
 
 ## Types, checks and installation
 
@@ -99,7 +100,7 @@ options that change the ABI or the public headers. Each `SOMA_*` switch below is
 | `SOMA_ENABLE_MPI` | `SOMA_ENABLE_MPI` |
 | `SOMA_LO_64`, `SOMA_OFFSET_64` | the options of the same name |
 | `SOMA_DEBUG` | `SOMA_DEBUG` |
-| `SOMA_ENABLE_KOKKOSKERNELS`, `SOMA_ENABLE_PETSC`, `SOMA_ENABLE_ARBORX` | the options of the same name |
+| `SOMA_ENABLE_KOKKOSKERNELS`, `SOMA_ENABLE_PETSC`, `SOMA_ENABLE_ARBORX`, `SOMA_ENABLE_EGADS` | the options of the same name |
 | `SOMA_GPU_AWARE_MPI_DEFAULT` | `SOMA_GPU_AWARE_MPI`, resolved (recorded only) |
 
 `SOMA_ENABLE_HDF5` is not a macro: without HDF5 the same functions exist and throw.
