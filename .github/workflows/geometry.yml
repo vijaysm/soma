@@ -1,0 +1,68 @@
+# SPDX-License-Identifier: BSD-3-Clause
+# Copyright (c) 2022-2026, Vijay Mahadevan.
+
+# Builds SOMA with MPI and EGADSlite on the host (Kokkos fetched, OpenMP) and
+# runs the geometry tests: test_geom_model, test_geom_parallel and
+# test_geom_egads against the .egadslite models of the PETSc distribution of
+# EGADS (github.com/bldenton/EGADSlite), which also provides the library.
+
+name: geometry
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: geometry-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  EGADSLITE_REPO: https://github.com/bldenton/EGADSlite
+  EGADSLITE_SHA: ee0890bb2ce96bdd878fc2b628602640027eaa85
+
+jobs:
+  egadslite:
+    runs-on: ubuntu-24.04
+    env:
+      OMP_NUM_THREADS: "1"
+      OMP_PROC_BIND: "false"
+      # The runner has 4 cores; test_geom_parallel runs on up to 8 ranks.
+      OMPI_MCA_rmaps_base_oversubscribe: "1"
+      PRTE_MCA_rmaps_default_mapping_policy: ":oversubscribe"
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install MPI and Ninja
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libopenmpi-dev openmpi-bin ninja-build
+      - name: Build EGADSlite
+        run: |
+          src=$RUNNER_TEMP/egadslite-src
+          git init -q "$src"
+          git -C "$src" fetch -q --depth 1 "$EGADSLITE_REPO" "$EGADSLITE_SHA"
+          git -C "$src" checkout -q FETCH_HEAD
+          mkdir -p "$src/lib"
+          make -C "$src/EGADSlite/src" ESP_ROOT="$src" ESP_ARCH=LINUX64
+          prefix=$RUNNER_TEMP/egadslite
+          mkdir -p "$prefix/include" "$prefix/lib"
+          cp "$src"/EGADSlite/include/*.h "$prefix/include/"
+          cp "$src"/lib/libegadslite* "$prefix/lib/"
+          echo "EGADS_ROOT=$prefix" >> "$GITHUB_ENV"
+          echo "EGADS_MODELS=$src/examples" >> "$GITHUB_ENV"
+      - name: Configure
+        run: >
+          cmake -S . -B build -G Ninja
+          -DSOMA_FETCH_KOKKOS=ON -DSOMA_KOKKOS_GPU=NONE
+          -DSOMA_ENABLE_MPI=ON
+          -DSOMA_ENABLE_TESTS=ON -DSOMA_FETCH_GTEST=ON
+          -DSOMA_ENABLE_EGADS=ON -DEGADS_ROOT="$EGADS_ROOT"
+          -DSOMA_EGADS_TEST_DIR="$EGADS_MODELS"
+      - name: Build the geometry tests
+        run: cmake --build build --target test_geom_model test_geom_parallel test_geom_egads
+      - name: Test
+        run: ctest --test-dir build -R "^test_geom_(model|parallel|egads)" --output-on-failure
