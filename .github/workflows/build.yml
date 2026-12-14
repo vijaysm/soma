@@ -1,0 +1,96 @@
+# SPDX-License-Identifier: BSD-3-Clause
+# Copyright (c) 2022-2026, Vijay Mahadevan.
+
+# Builds SOMA on the CPU and runs its test suite, on every pull request and
+# every push to main. MPI is not enabled yet; two configurations:
+#
+#   hdf5    Kokkos OpenMP and a serial HDF5 1.14.6, with the examples: every
+#           test of a build without MPI, the HDF5 readers and writers included.
+#   serial  Kokkos OpenMP without HDF5: the guards of the I/O that needs it.
+#
+# Compilers, Kokkos, HDF5 and GoogleTest come from conda-forge, as listed in
+# .github/ci/environment.yml; the environment is cached until that file
+# changes, and ccache keeps the object files between runs. GPU builds are not
+# here: they need GPU runners.
+
+name: build
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  cpu:
+    name: cpu (${{ matrix.config }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - config: hdf5
+            options: >-
+              -DSOMA_ENABLE_MPI=OFF -DSOMA_ENABLE_HDF5=ON -DSOMA_ENABLE_EXAMPLES=ON
+              -DHDF5_ROOT="$CONDA_PREFIX"
+          - config: serial
+            options: -DSOMA_ENABLE_MPI=OFF -DSOMA_ENABLE_HDF5=OFF
+    defaults:
+      run:
+        # A login shell, so that the conda environment is active in every step.
+        shell: bash -el {0}
+    env:
+      CCACHE_DIR: ${{ github.workspace }}/.ccache
+      CCACHE_MAXSIZE: 2G
+      CMAKE_C_COMPILER_LAUNCHER: ccache
+      CMAKE_CXX_COMPILER_LAUNCHER: ccache
+      # One host thread per test process, as ctest runs several at once; the
+      # thread comparison tests set their own.
+      OMP_NUM_THREADS: "1"
+      OMP_PROC_BIND: "false"
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Make the conda environment
+        uses: mamba-org/setup-micromamba@v2
+        with:
+          environment-file: .github/ci/environment.yml
+          cache-environment: true
+
+      - name: Restore ccache
+        uses: actions/cache@v4
+        with:
+          path: .ccache
+          key: ccache-${{ matrix.config }}-${{ github.sha }}
+          restore-keys: ccache-${{ matrix.config }}-
+
+      - name: Configure
+        run: |
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo \
+            -DCMAKE_PREFIX_PATH="$CONDA_PREFIX" -DSOMA_ENABLE_TESTS=ON \
+            ${{ matrix.options }}
+
+      - name: Build
+        run: |
+          ccache --zero-stats
+          cmake --build build -j "$(nproc)"
+          ccache --show-stats
+
+      - name: Test
+        run: ctest --test-dir build --output-on-failure -j "$(nproc)" --timeout 600
+
+      - name: Keep the test log
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ctest-log-${{ matrix.config }}
+          path: build/Testing/Temporary/LastTest.log
+          if-no-files-found: ignore
