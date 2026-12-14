@@ -5,6 +5,21 @@ All notable changes to SOMA are recorded here. The format follows
 
 ## [Unreleased]
 
+### Geometry
+
+- `soma::geom` (`soma/geom/`): B-rep models held as flat arrays every rank keeps a copy of
+  (`Model`, `ModelParts`, `replicate`, `to_bytes`); evaluation and inverse evaluation of every EGADS
+  curve and surface kind, B-splines and NURBS included, callable in kernels (`DeviceModel`,
+  `ModelView`, `soma/geom/eval.hpp`); a mesh's vertices and cells classified on a model's nodes,
+  edges and faces (`classify`), refinement's new vertices classified from their cells (`complete`),
+  and vertices snapped back onto the model in any memory space (`snap`); `fixed_vertices` for
+  `quality_smooth`; models carried with their meshes (`attach`, the mesh value `soma:brep`); simple
+  shapes (`sphere_model`, `box_model`, `cylinder_model`, analytic or rational). `SOMA_ENABLE_EGADS`
+  imports EGADSlite models (`load_egads`); the docs page "CAD models" has the design, the tests
+  and six figures (`docs/figures/sets_geom.cpp`, `figures_geom.py`, drawn by matplotlib alone).
+  The tests are staged: CPU and MPI (`test_geom_model`, `test_geom_parallel`, `test_geom_egads`),
+  then the devices (`test_geom_device`, built only with a GPU backend).
+
 ### Core and I/O
 
 - `MeshGeometry`: the surface a mesh of dimension 2 is on (a sphere, or none but its elements' own), as the

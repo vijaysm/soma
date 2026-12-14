@@ -12,7 +12,7 @@ may change without notice.
 The generated header `soma/config.hpp` (written by CMake into the build tree and installed beside
 the others) records the build options that change the ABI or the public headers:
 `SOMA_ENABLE_MPI`, `SOMA_LO_64`, `SOMA_OFFSET_64`, `SOMA_DEBUG`, `SOMA_ENABLE_KOKKOSKERNELS`,
-`SOMA_ENABLE_PETSC`, `SOMA_ENABLE_ARBORX`, the version numbers and `SOMA_GPU_AWARE_MPI_DEFAULT`
+`SOMA_ENABLE_PETSC`, `SOMA_ENABLE_ARBORX`, `SOMA_ENABLE_EGADS`, the version numbers and `SOMA_GPU_AWARE_MPI_DEFAULT`
 (see [CMake options](cmake-options.md)).
 
 ## `soma/core`
@@ -142,6 +142,19 @@ Files. See [input and output](../io/overview.md).
 | `soma/algorithms/sphere_clip.hpp` | **internal**: great-circle polygons on the unit sphere, by gnomonic projection or great circles. See [remap](../algorithms/remap.md) |
 | `soma/algorithms/vertex_graph.hpp` | **internal**: host-side graphs over a mesh's vertices (neighbours, cells around a vertex, skin) ordered by gid |
 | `soma/algorithms/to_space.hpp` | **internal**: a host vector copied into a view of a memory space |
+
+## `soma/geom`
+
+CAD geometry, namespace `soma::geom`. Documented in [CAD models](../geometry/cad-models.md).
+
+| Header | Provides |
+| --- | --- |
+| [`soma/geom/model.hpp`](api/geom/model.md) | `Model`, `ModelParts`, `Kind`, `to_bytes`, `from_bytes`, `digest`, `replicate`: a B-rep held as flat arrays, its parts checked and its trimming polygons, adjacencies and boxes derived; one broadcast replicates it. |
+| [`soma/geom/model_view.hpp`](api/geom/model_view.md) | `ModelView`, `DeviceModel`, `host_view`: a model's arrays in a memory space, and the handle kernels copy. |
+| [`soma/geom/eval.hpp`](api/geom/eval.md) | `curve_point`, `surface_point`, `edge_point`, `face_point`, `face_normal`, `face_curvature`, `project_edge`, `project_face`, `in_face`, `edge_uv`: evaluation and inverse evaluation, callable in kernels. |
+| [`soma/geom/shapes.hpp`](api/geom/shapes.md) | `sphere_model`, `box_model`, `cylinder_model`, `ShapeOptions`: models of simple solids, analytic or as rational B-splines, made without a CAD kernel. |
+| [`soma/geom/classify.hpp`](api/geom/classify.md) | `classify`, `complete`, `snap`, `fixed_vertices`, `attach`, `attached`: a mesh's vertices and cells tied to a model, and snapped back onto it. |
+| [`soma/geom/egads.hpp`](api/geom/egads.md) | `egads_model`, `load_egads`, `egads_available`: models from EGADSlite streams (`SOMA_ENABLE_EGADS`). |
 
 ## `soma/sem`
 

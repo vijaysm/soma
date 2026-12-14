@@ -3,7 +3,7 @@
 
 // What soma_figure_data's sets share: the checks, the writers and the registry
 // of sets. Each area of the documentation registers its sets in a file of its
-// own (sets_concepts.cpp, sets_parallel.cpp, sets_algorithms.cpp), so the
+// own (sets_concepts.cpp, sets_parallel.cpp, sets_algorithms.cpp, sets_geom.cpp), so the
 // areas can grow independently. See figure_data.cpp.
 
 #ifndef SOMA_DOCS_FIGURES_FIGURE_DATA_HPP_
@@ -62,6 +62,7 @@ using Sets = std::map<std::string, Set>;
 void add_concept_sets(Sets& sets);
 void add_parallel_sets(Sets& sets);
 void add_algorithm_sets(Sets& sets);
+void add_geometry_sets(Sets& sets);
 
 }  // namespace figures
 
